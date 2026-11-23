@@ -374,7 +374,7 @@ public class InstanceProduitServiceImpl implements InstanceProduitServiceInterfa
                 instance.getProduit(),
                 TypeMouvement.MAINTENANCE,
                 -1,
-                "Instance envoyée en maintenance",
+                "Instance envoyée en maintenance : "+motif,
                 username,
                 instance
         );

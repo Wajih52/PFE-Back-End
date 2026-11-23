@@ -243,6 +243,14 @@ public class  UtilisateurServiceImpl implements UtilisateurServiceInterface {
         log.info("Compte Archivé avec succés : {}", utilisateur.getEmail());
     }
 
+    @Override
+    public boolean verifierMotDePasseCourant(String pseudo, String motDePasseSaisi) {
+        Utilisateur utilisateur = utilisateurRepository.findByPseudo(pseudo)
+                .orElseThrow(() -> new CustomException("Utilisateur non trouvé"));
+
+        return passwordEncoder.matches(motDePasseSaisi, utilisateur.getMotDePasse());
+    }
+
 
     @Override
     @Transactional

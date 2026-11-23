@@ -30,5 +30,7 @@ public interface UtilisateurServiceInterface {
     void suspenduCompte(Long id);
     void archiverCompte(Long id);
 
+    boolean verifierMotDePasseCourant(String pseudo, String motDePasseSaisi);
+
 
 }

@@ -12,6 +12,7 @@ import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.bind.annotation.*;
+import tn.weeding.agenceevenementielle.annotation.ActionSensible;
 import tn.weeding.agenceevenementielle.dto.authentification.ActiverCompteDto;
 import tn.weeding.agenceevenementielle.dto.authentification.ChangePasswordDto;
 import tn.weeding.agenceevenementielle.dto.UtilisateurRequestDto;
@@ -66,6 +67,7 @@ public class UtilisateurController {
      */
     @DeleteMapping("/{id}")
     @PreAuthorize("hasRole('ADMIN')")
+    @ActionSensible
     public ResponseEntity<String> supprimer(@PathVariable Long id) {
 
         utilisateurServiceInterface.supprimerUtilisateur(id);
@@ -77,6 +79,7 @@ public class UtilisateurController {
      */
     @PostMapping("/{id}/desactiver")
     @PreAuthorize("hasRole('ADMIN') or @utilisateurSecurityService.isOwner(#id)")
+    @ActionSensible
     public ResponseEntity<Map<String, String>> desactiverCompte(@PathVariable Long id) {
         log.info("Désactivation compte utilisateur ID: {}", id);
         utilisateurServiceInterface.desactiverCompte(id);
@@ -91,6 +94,7 @@ public class UtilisateurController {
      */
     @PatchMapping("/{id}/suspendre")
     @PreAuthorize("hasRole('ADMIN') and @utilisateurSecurityService.canModify(#id)")
+    @ActionSensible
     public ResponseEntity<Map<String, String>> supendreCompte(@PathVariable Long id) {
         log.info("Suspendre compte utilisateur ID: {}", id);
         utilisateurServiceInterface.suspenduCompte(id);
@@ -105,6 +109,7 @@ public class UtilisateurController {
      */
     @PostMapping("/{id}/activer")
     @PreAuthorize("hasRole('ADMIN')")
+    @ActionSensible
     public ResponseEntity<Map<String, String>> activerCompte(@PathVariable Long id) {
         log.info("activer compte utilisateur ID: {}", id);
         utilisateurServiceInterface.activerCompte(id);
@@ -118,6 +123,7 @@ public class UtilisateurController {
      */
     @PostMapping("/{id}/archiver")
     @PreAuthorize("hasRole('ADMIN')or @utilisateurSecurityService.isOwner(#id)")
+    @ActionSensible
     public ResponseEntity<Map<String, String>> archiverCompte(@PathVariable Long id) {
         log.info("archiver compte utilisateur ID: {}", id);
         utilisateurServiceInterface.archiverCompte(id);

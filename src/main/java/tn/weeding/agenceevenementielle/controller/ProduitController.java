@@ -11,6 +11,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
+import tn.weeding.agenceevenementielle.annotation.ActionSensible;
 import tn.weeding.agenceevenementielle.dto.produit.MouvementStockResponseDto;
 import tn.weeding.agenceevenementielle.dto.produit.ProduitDisponibiliteDto;
 import tn.weeding.agenceevenementielle.dto.produit.ProduitRequestDto;
@@ -70,6 +71,7 @@ public class ProduitController {
 
     @DeleteMapping("/{id}")
     @PreAuthorize("hasAnyRole('ADMIN', 'MANAGER')")
+    @ActionSensible
     @Operation(summary = "Supprimer/Désactiver un produit",
             description = "Désactive un produit (soft delete)")
     public ResponseEntity<Void> supprimerProduit(@PathVariable Long id) {
@@ -81,6 +83,7 @@ public class ProduitController {
 
     @DeleteMapping("/{id}/supprimer-definitivement")
     @PreAuthorize("hasRole('ADMIN')")
+    @ActionSensible
     @Operation(summary = "Supprimer définitivement un produit de la base de données",
             description = "Suppression permanente (hard delete)")
     public ResponseEntity<Map<String, String>> supprimerProduitDefinitivement(@PathVariable Long id) {

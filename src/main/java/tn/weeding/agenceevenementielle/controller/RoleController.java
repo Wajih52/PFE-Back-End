@@ -7,6 +7,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
+import tn.weeding.agenceevenementielle.annotation.ActionSensible;
 import tn.weeding.agenceevenementielle.dto.authentification.RoleRequestDto;
 import tn.weeding.agenceevenementielle.dto.authentification.RoleResponseDto;
 import tn.weeding.agenceevenementielle.services.RoleServiceInterface;
@@ -59,6 +60,7 @@ public class RoleController {
      * Activer ou désactiver un rôle
      */
     @PatchMapping("/{id}/status")
+    @ActionSensible
     public ResponseEntity<RoleResponseDto> toggleRoleStatus(@PathVariable Long id) {
         return ResponseEntity.ok(roleService.toggleRoleStatus(id));
     }
@@ -67,6 +69,7 @@ public class RoleController {
      *supoprimer un role
      */
     @DeleteMapping("/supprimerRole/{id}")
+    @ActionSensible
     public ResponseEntity<?> supprimerRole(@PathVariable Long id) {
         roleService.deleteRole(id);
         return ResponseEntity.noContent().build();

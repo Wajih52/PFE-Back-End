@@ -10,6 +10,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
+import tn.weeding.agenceevenementielle.annotation.ActionSensible;
 import tn.weeding.agenceevenementielle.config.AuthenticationFacade;
 import tn.weeding.agenceevenementielle.dto.paiement.PaiementRequestDto;
 import tn.weeding.agenceevenementielle.dto.paiement.PaiementResponseDto;
@@ -43,6 +44,7 @@ public class PaiementController {
 
     @PutMapping("/{id}/valider")
     @PreAuthorize("hasAnyRole('ADMIN', 'MANAGER')")
+    @ActionSensible
     @Operation(summary = "Valider un paiement")
     public ResponseEntity<PaiementResponseDto> validerPaiement(@PathVariable Long id) {
         String username = authenticationFacade.getCurrentUserPseudo();
@@ -53,6 +55,7 @@ public class PaiementController {
 
     @PutMapping("/{id}/refuser")
     @PreAuthorize("hasAnyRole('ADMIN', 'MANAGER')")
+    @ActionSensible
     @Operation(summary = "Refuser un paiement")
     public ResponseEntity<PaiementResponseDto> refuserPaiement(@PathVariable Long id, @RequestBody Map<String, String> body) {
         String motifRefus = body.get("motifRefus");
@@ -153,6 +156,7 @@ public class PaiementController {
 
     @DeleteMapping("/{id}")
     @PreAuthorize("hasAnyRole('ADMIN', 'MANAGER')")
+    @ActionSensible
     @Operation(summary = "Supprimer un paiement")
     public ResponseEntity<Map<String, String>> supprimerPaiement(@PathVariable Long id) {
         String username = authenticationFacade.getCurrentUserPseudo();
