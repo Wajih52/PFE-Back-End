@@ -20,6 +20,7 @@ import  tn.weeding.agenceevenementielle.exceptions.ReservationException.StockInd
 import tn.weeding.agenceevenementielle.services.EmailService;
 import tn.weeding.agenceevenementielle.services.FactureServiceInterface;
 import tn.weeding.agenceevenementielle.services.NotificationServiceInterface;
+import tn.weeding.agenceevenementielle.services.RealtimeSyncService;
 
 
 import java.time.LocalDate;
@@ -47,6 +48,8 @@ public class ReservationServiceImpl implements ReservationServiceInterface {
 
     private final NotificationServiceInterface notificationService;
     private final EmailService emailService;
+
+    private final RealtimeSyncService realtimeSyncService;
 
     // ============ CRÉATION DE DEVIS PAR LE CLIENT ============
 
@@ -124,7 +127,6 @@ public class ReservationServiceImpl implements ReservationServiceInterface {
         reservation.setReferenceReservation(genererReferenceReservation());
         reservation.setStatutReservation(StatutReservation.EN_ATTENTE);
         reservation.setUtilisateur(client);
-
         reservation.setMontantPaye(0.0);
 
         // Dates globales (du premier au dernier jour)
@@ -203,6 +205,13 @@ public class ReservationServiceImpl implements ReservationServiceInterface {
             log.info("Devis validé automatiquement {} - montant {} TND - Réservation confirmée",
                     resValidee.getReferenceReservation(),montantTotal);
 
+            realtimeSyncService.notifyUpdate(
+                    "RESERVATION",
+                    "RESERVATION_CONFIRMEE",
+                    resValidee.getIdReservation(),
+                    "Nouvelle réservation confirmée : " + resValidee.getReferenceReservation()
+            );
+
            return convertToResponseDto(resValidee);
         }else{
             // MODE CLASSIQUE : Attente review admin
@@ -246,6 +255,13 @@ public class ReservationServiceImpl implements ReservationServiceInterface {
 
             log.info(" Notifications envoyées aux admins/managers pour le devis {}",
                     devisSaved.getReferenceReservation());
+
+            realtimeSyncService.notifyUpdate(
+                    "DEVIS",
+                    "DEVIS_CREE",
+                    devisSaved.getIdReservation(),
+                    "Nouvelle demande de devis : " + devisSaved.getReferenceReservation()
+            );
 
             return convertToResponseDto(devisSaved);
         }
@@ -588,6 +604,13 @@ public class ReservationServiceImpl implements ReservationServiceInterface {
         log.info(" Notification + Email envoyés au client {} pour modification devis",
                 client.getEmail());
 
+        realtimeSyncService.notifyUpdate(
+                "DEVIS",
+                "DEVIS_MODIFIE",
+                reservation.getIdReservation(),
+                "Le devis " + reservation.getReferenceReservation() + " a été mis à jour par l'agence"
+        );
+
         return convertToResponseDto(reservation);
     }
 
@@ -635,6 +658,12 @@ public class ReservationServiceImpl implements ReservationServiceInterface {
 
             log.info(" Admins notifiés du refus du devis {}", reservation.getReferenceReservation());
 
+            realtimeSyncService.notifyUpdate(
+                    "DEVIS",
+                    "DEVIS_REFUSE",
+                    reservation.getIdReservation(),
+                    "Le client a refusé le devis " + reservation.getReferenceReservation()
+            );
 
             return convertToResponseDto(reservation);
         }
@@ -753,6 +782,13 @@ public class ReservationServiceImpl implements ReservationServiceInterface {
                 TypeNotification.RESERVATION_CONFIRMEE,
                 "Votre Reservation est Confirmé",
                 messageNotifClient.toString()
+        );
+        // notif websocket
+        realtimeSyncService.notifyUpdate(
+                "RESERVATION",
+                "DEVIS_ACCEPTE",
+                reservation.getIdReservation(),
+                "Devis accepté et confirmé : " + reservation.getReferenceReservation()
         );
 
         return convertToResponseDto(resValidee);
@@ -932,6 +968,13 @@ public class ReservationServiceImpl implements ReservationServiceInterface {
 
         log.info("Notification + Email envoyés au client {} pour annulation devis",
                 reservation.getUtilisateur().getEmail());
+
+        realtimeSyncService.notifyUpdate(
+                "RESERVATION",
+                "DEVIS_ANNULE",
+                reservation.getIdReservation(),
+                "La réservation " + reservation.getReferenceReservation() + " a été annulée"
+        );
 
     }
 

@@ -7,13 +7,11 @@ import org.springframework.transaction.annotation.Transactional;
 import tn.weeding.agenceevenementielle.dto.notification.NotificationRequestDto;
 import tn.weeding.agenceevenementielle.dto.notification.NotificationResponseDto;
 import tn.weeding.agenceevenementielle.entities.Notification;
-import tn.weeding.agenceevenementielle.entities.Role;
 import tn.weeding.agenceevenementielle.entities.Utilisateur;
 import tn.weeding.agenceevenementielle.entities.enums.TypeNotification;
 import tn.weeding.agenceevenementielle.exceptions.CustomException;
 import tn.weeding.agenceevenementielle.mapper.NotificationMapper;
 import tn.weeding.agenceevenementielle.repository.NotificationRepository;
-import tn.weeding.agenceevenementielle.repository.RoleRepository;
 import tn.weeding.agenceevenementielle.repository.UtilisateurRepository;
 
 import java.time.LocalDateTime;
@@ -29,8 +27,9 @@ public class NotificationServiceImpl implements NotificationServiceInterface {
     private final NotificationRepository notificationRepo;
     private final UtilisateurRepository utilisateurRepo;
     private final NotificationMapper notificationMapper;
-    private final RoleRepository roleRepository;
     private final EmailService emailService;
+
+    private final RealtimeSyncService realtimeSyncService;
 
     @Override
     public NotificationResponseDto creerNotification(NotificationRequestDto dto) {
@@ -57,6 +56,13 @@ public class NotificationServiceImpl implements NotificationServiceInterface {
 
         notification = notificationRepo.save(notification);
         log.info("Notification créée avec ID: {}", notification.getIdNotification());
+
+        realtimeSyncService.notifyUpdate(
+                "NOTIFICATION",
+                "NOUVELLE_NOTIFICATION",
+                utilisateur.getIdUtilisateur(),
+                null
+        );
 
         return notificationMapper.toDto(notification);
     }
@@ -223,7 +229,7 @@ public class NotificationServiceImpl implements NotificationServiceInterface {
     @Override
     public void creerNotificationAvecEmail(NotificationRequestDto dto) {
         // 1. Créer la notification en BD
-        NotificationResponseDto notification = creerNotification(dto);
+       // NotificationResponseDto notification = creerNotification(dto);
 
         // 2. Envoyer l'email
         Utilisateur utilisateur = utilisateurRepo.findById(dto.getIdUtilisateur())

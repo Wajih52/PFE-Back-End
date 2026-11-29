@@ -42,6 +42,8 @@ public class PointageServiceImpl implements PointageServiceInterface {
     // Marge de tolérance pour les retards (15 minutes)
     private static final int TOLERANCE_RETARD_MINUTES = 15;
 
+    private final RealtimeSyncService realtimeSyncService;
+
     // ============ POINTAGE EMPLOYÉ ============
 
     @Override
@@ -80,6 +82,13 @@ public class PointageServiceImpl implements PointageServiceInterface {
 
         log.info(" Pointage arrivée enregistré - Statut: {}", pointage.getStatutPointage());
 
+        realtimeSyncService.notifyUpdate(
+                "POINTAGE",
+                "ARRIVEE_POINTEE",
+                pointage.getIdPointage(),
+                utilisateur.getPrenom() + " " + utilisateur.getNom() + " a pointé son arrivée"
+        );
+
         return mapToResponseDto(pointage);
     }
 
@@ -112,6 +121,13 @@ public class PointageServiceImpl implements PointageServiceInterface {
         pointage = pointageRepo.save(pointage);
 
         log.info("Pointage départ enregistré - Total heures: {}", totalHeures);
+
+        realtimeSyncService.notifyUpdate(
+                "POINTAGE",
+                "DEPART_POINTE",
+                pointage.getIdPointage(),
+                utilisateur.getPrenom() + " " + utilisateur.getNom() + " a pointé son départ"
+        );
 
         return mapToResponseDto(pointage);
     }

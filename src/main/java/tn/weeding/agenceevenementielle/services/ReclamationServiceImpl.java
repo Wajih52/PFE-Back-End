@@ -36,6 +36,8 @@ public class ReclamationServiceImpl implements ReclamationServiceInterface {
     private final EmailService emailService;
     private final NotificationServiceInterface notificationService;
 
+    private final RealtimeSyncService realtimeSyncService;
+
 
     @Override
     public ReclamationResponseDto creerReclamation(ReclamationRequestDto dto, String username) {
@@ -95,6 +97,13 @@ public class ReclamationServiceImpl implements ReclamationServiceInterface {
                 messageNotif,
                 idRes,
                 "/admin/reclamations" // Redirigera l'admin vers la liste
+        );
+
+        realtimeSyncService.notifyUpdate(
+                "RECLAMATION",
+                "RECLAMATION_CREEE",
+                saved.getIdReclamation(),
+                "Nouvelle réclamation (" + saved.getCodeReclamation() + ") reçue"
         );
 
         return mapToResponseDto(saved);
@@ -213,6 +222,12 @@ public class ReclamationServiceImpl implements ReclamationServiceInterface {
         log.info("Réclamation classée - Statut: {}, Priorité: {}",
                 dto.getStatutReclamation(), dto.getPrioriteReclamation());
 
+        realtimeSyncService.notifyUpdate(
+                "RECLAMATION",
+                "RECLAMATION_MISE_A_JOUR",
+                updated.getIdReclamation(),
+                "Réclamation " + updated.getCodeReclamation() + " mise à jour (" + updated.getStatutReclamation() + ")"
+        );
         return mapToResponseDto(updated);
     }
 
@@ -263,6 +278,12 @@ public class ReclamationServiceImpl implements ReclamationServiceInterface {
             log.info("E-mail de réponse envoyé à la suite du traitement de la réclamation à {}", updated.getContactEmail());
         }
 
+        realtimeSyncService.notifyUpdate(
+                "RECLAMATION",
+                "RECLAMATION_TRAITEE",
+                updated.getIdReclamation(),
+                "Réclamation " + updated.getCodeReclamation() + " mise à jour (" + updated.getStatutReclamation() + ")"
+        );
 
         return mapToResponseDto(updated);
     }
@@ -314,6 +335,13 @@ public class ReclamationServiceImpl implements ReclamationServiceInterface {
 
         reclamationRepository.deleteById(id);
         log.info("Réclamation supprimée");
+
+        realtimeSyncService.notifyUpdate(
+                "RECLAMATION",
+                "RECLAMATION_SUPPRIMEE",
+                id,
+                null
+        );
     }
 
     // ==================== MÉTHODES UTILITAIRES ====================

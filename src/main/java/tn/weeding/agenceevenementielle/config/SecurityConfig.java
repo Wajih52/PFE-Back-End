@@ -52,9 +52,10 @@ public class SecurityConfig {
                 .sessionManagement(s->
                         s.sessionCreationPolicy(SessionCreationPolicy.STATELESS)
                 )
-                .authorizeHttpRequests(a->
-                        a.requestMatchers("/api/monitoring/**",
+                .authorizeHttpRequests(auth->
+                        auth.requestMatchers("/api/monitoring/**",
                                           "api/auth/**",
+                                          "/ws/**",
                                           "api/inscriptions/**",
                                           "api/oauth2/**",
                                           "api/login/oauth2/**",
@@ -69,6 +70,7 @@ public class SecurityConfig {
                                           "/api/reclamations/create",
                                           "/api/utilisateurs/activer-compte",
                                           "/api/utilisateurs/verifier-token"
+
 
                         ).permitAll()
                                 .requestMatchers("/api/chatbot/**").hasAnyRole("CLIENT")

@@ -36,6 +36,8 @@ public class PaiementServiceImpl implements PaiementServiceInterface{
     private final EmailService emailService;
     private final UtilisateurRepository utilisateurRepository;
 
+    private final RealtimeSyncService realtimeSyncService;
+
 
     @Override
     public PaiementResponseDto creerPaiement(PaiementRequestDto dto, String username) {
@@ -136,6 +138,13 @@ public class PaiementServiceImpl implements PaiementServiceInterface{
             );
         }
 
+        realtimeSyncService.notifyUpdate(
+                "PAIEMENT",
+                "PAIEMENT_CREE",
+                savedPaiement.getIdPaiement(),
+                String.format("Nouveau paiement (%s) de %.2f TND en attente",
+                        savedPaiement.getCodePaiement(), savedPaiement.getMontantPaiement())
+        );
 
         return convertToResponseDto(savedPaiement, montantDejaPayeValide);
     }
@@ -251,6 +260,13 @@ public class PaiementServiceImpl implements PaiementServiceInterface{
         log.info("Notification + Email envoyés au client {} pour validation paiement", client.getEmail());
         Double montantDejaPayeAvant = calculerMontantPaye(paiement.getReservation().getIdReservation()) - paiement.getMontantPaiement();
 
+        realtimeSyncService.notifyUpdate(
+                "PAIEMENT",
+                "PAIEMENT_VALIDE",
+                savedPaiement.getIdPaiement(),
+                "Paiement validé : " + savedPaiement.getCodePaiement()
+        );
+
         return convertToResponseDto(savedPaiement, montantDejaPayeAvant);
     }
 
@@ -320,6 +336,12 @@ public class PaiementServiceImpl implements PaiementServiceInterface{
 
         Double montantDejaPayeAvant = calculerMontantPaye(paiement.getReservation().getIdReservation());
 
+        realtimeSyncService.notifyUpdate(
+                "PAIEMENT",
+                "PAIEMENT_REFUSE",
+                savedPaiement.getIdPaiement(),
+                "Paiement refusé : " + savedPaiement.getCodePaiement()
+        );
         return convertToResponseDto(savedPaiement, montantDejaPayeAvant);
     }
 

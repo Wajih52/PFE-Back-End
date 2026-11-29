@@ -27,6 +27,7 @@ public class AvisServiceImpl implements AvisServiceInterface {
     private final ProduitRepository produitRepository;
     private final UtilisateurRepository utilisateurRepository;
     private final NotificationServiceInterface notificationService;
+    private final RealtimeSyncService realtimeSyncService;
 
     // ============================================
     // CRUD CLIENT
@@ -90,6 +91,12 @@ public class AvisServiceImpl implements AvisServiceInterface {
 
         log.info(" Avis créé avec succès : ID {}", avis.getIdAvis());
 
+        realtimeSyncService.notifyUpdate(
+                "AVIS",
+                "AVIS_CREE",
+                avis.getIdAvis(),
+                "Un nouvel avis client est en attente de modération"
+        );
         return convertToDto(avis);
     }
 
@@ -118,6 +125,12 @@ public class AvisServiceImpl implements AvisServiceInterface {
 
         log.info("Avis modifié avec succès");
 
+        realtimeSyncService.notifyUpdate(
+                "AVIS",
+                "AVIS_MODIFIE",
+                avis.getIdAvis(),
+                null);
+
         return convertToDto(avis);
     }
 
@@ -139,6 +152,11 @@ public class AvisServiceImpl implements AvisServiceInterface {
         avisRepository.save(avis);
 
         log.info("Avis supprimé (soft delete)");
+
+        realtimeSyncService.notifyUpdate("AVIS",
+                "AVIS_SUPPRIME",
+                idAvis,
+                null);
     }
 
     @Override
@@ -324,6 +342,13 @@ public class AvisServiceImpl implements AvisServiceInterface {
 
         notificationService.creerNotification(notifclient);
 
+        realtimeSyncService.notifyUpdate(
+                "AVIS",
+                "AVIS_MODERE",
+                avis.getIdAvis(),
+                "Un avis a été modéré (" + avis.getStatut().name() + ")"
+        );
+
         return convertToDto(avis);
     }
 
@@ -352,6 +377,13 @@ public class AvisServiceImpl implements AvisServiceInterface {
         Avis avisSaved = avisRepository.save(avis);
 
         log.info(" Visibilité de l'avis {} modifiée à {}", idAvis, visible);
+
+        realtimeSyncService.notifyUpdate(
+                "AVIS",
+                "AVIS_VISIBILITE_MODIFIEE",
+                avisSaved.getIdAvis(),
+                null);
+
         return convertToDto(avisSaved);
     }
 
@@ -498,7 +530,7 @@ public class AvisServiceImpl implements AvisServiceInterface {
                 .dateAvis(avis.getDateAvis())
                 .statut(avis.getStatut())
                 .nomClient(client.getPrenom()) // Seulement le prénom
-                .prenomClient(client.getPrenom().substring(0, 1) + ".") // Initiale
+                .prenomClient(client.getPrenom().charAt(0) + ".") // Initiale
                 .idProduit(produit.getIdProduit())
                 .nomProduit(produit.getNomProduit())
                 .build();
