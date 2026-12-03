@@ -26,6 +26,7 @@ import tn.weeding.agenceevenementielle.services.StockStatistiquesDto;
 
 import java.time.LocalDate;
 import java.util.Date;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -256,27 +257,23 @@ public class ProduitController {
         log.info("Vérification disponibilité produit ID: {}, quantité: {}, période: {} -> {}",
                 id, quantite, dateDebut, dateFin);
 
-        Boolean disponible = produitService.verifierDisponibiliteSurPeriode(
-                id, quantite, dateDebut, dateFin);
+        Integer quantiteDisponible = produitService.calculerQuantiteDisponibleSurPeriode(id, dateDebut, dateFin);
 
-        Map<String, Object> response = new java.util.HashMap<>();
+        int stockDispo = quantiteDisponible != null ? quantiteDisponible : 0;
+        boolean disponible = quantite != null && quantite > 0 && stockDispo >= quantite;
+
+        String message = disponible
+                ? "Produit disponible pour cette période"
+                : String.format("Stock insuffisant : seulement %d unité(s) disponible(s) pour cette période", stockDispo);
+
+        Map<String, Object> response = new HashMap<>();
         response.put("idProduit", id);
         response.put("quantiteDemandee", quantite);
+        response.put("quantiteDisponible", stockDispo);
+        response.put("disponible", disponible);
         response.put("dateDebut", dateDebut);
         response.put("dateFin", dateFin);
-        response.put("disponible", disponible);
-        Integer quantiteDispo = produitService.calculerQuantiteDisponibleSurPeriode(
-                id, dateDebut, dateFin);
-        response.put("quantiteDisponible", quantiteDispo);
-
-        if (!disponible) {
-
-            response.put("message", String.format(
-                    "Stock insuffisant : %d unités disponibles",
-                    quantiteDispo));
-        } else {
-            response.put("message", "Produit disponible pour la période demandée");
-        }
+        response.put("message", message);
 
         return ResponseEntity.ok(response);
     }

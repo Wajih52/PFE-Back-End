@@ -1,0 +1,9 @@
+repomix-*.txt
+repomix-*.xml
+factures/**
+logs/**
+uploads/**
+target/**
+.mvn/**
+mvnw
+mvnw.cmd
