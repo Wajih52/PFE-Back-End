@@ -6,6 +6,7 @@ import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 import tn.weeding.agenceevenementielle.entities.enums.Categorie;
 import tn.weeding.agenceevenementielle.entities.Produit;
+import tn.weeding.agenceevenementielle.entities.enums.StatutProduit;
 import tn.weeding.agenceevenementielle.entities.enums.TypeProduit;
 
 import java.time.LocalDate;
@@ -288,6 +289,24 @@ public interface ProduitRepository extends JpaRepository<Produit, Long> {
             @Param("maxPrix") Double maxPrix,
             @Param("dateDebut") LocalDate dateDebut,
             @Param("dateFin") LocalDate dateFin
+    );
+
+
+    // 1. Catalogue complet (tous les produits ACTIF, quelle que soit leur dispo sur la période)
+    List<Produit> findByStatutProduit(StatutProduit statutProduit);
+
+    // 2. Recherche multicritères pour le catalogue client (filtrée uniquement sur ACTIF + critères, sans cacher les produits complets)
+    @Query("SELECT p FROM Produit p " +
+            "WHERE p.statutProduit = tn.weeding.agenceevenementielle.entities.enums.StatutProduit.ACTIF " +
+            "AND (:categorie IS NULL OR p.categorieProduit = :categorie) " +
+            "AND (:type IS NULL OR p.typeProduit = :type) " +
+            "AND (:minPrix IS NULL OR p.prixUnitaire >= :minPrix) " +
+            "AND (:maxPrix IS NULL OR p.prixUnitaire <= :maxPrix)")
+    List<Produit> searchProduitsActifsPourCatalogue(
+            @Param("categorie") Categorie categorie,
+            @Param("type") TypeProduit type,
+            @Param("minPrix") Double minPrix,
+            @Param("maxPrix") Double maxPrix
     );
 
     // ============================================

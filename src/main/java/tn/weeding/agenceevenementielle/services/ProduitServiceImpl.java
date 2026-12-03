@@ -546,11 +546,9 @@ public class ProduitServiceImpl implements ProduitServiceInterface {
     public List<ProduitResponseDto> getCatalogueDisponibleSurPeriode(LocalDate dateDebut, LocalDate dateFin) {
         log.info(" Récupération catalogue disponible du {} au {}", dateDebut, dateFin);
 
-        // les produits qui existent sur une période donnée
-        List<Produit> produits = produitRepository.findProduitsDisponiblesSurPeriode(
-                dateDebut,
-                dateFin
-        );
+        // On retourne tous les produits ACTIF ; la disponibilité exacte sur la période
+        // est calculée pour afficher le badge "Disponible" ou "Indisponible pour ces dates"
+        List<Produit> produits = produitRepository.findByStatutProduit(StatutProduit.ACTIF);
 
         log.info(" {} produits disponibles trouvés", produits.size());
 
@@ -573,13 +571,11 @@ public class ProduitServiceImpl implements ProduitServiceInterface {
                 categorie, typeProduit, minPrix, maxPrix, dateDebut, dateFin);
 
 
-        List<Produit> produits = produitRepository.searchProduitsAvecPeriode(
+        List<Produit> produits = produitRepository.searchProduitsActifsPourCatalogue(
                 categorie,
                 typeProduit,
                 minPrix,
-                maxPrix,
-                dateDebut,
-                dateFin
+                maxPrix
         );
 
         log.info(" {} produits trouvés", produits.size());

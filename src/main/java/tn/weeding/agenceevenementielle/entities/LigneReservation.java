@@ -62,8 +62,7 @@ public class LigneReservation implements Serializable {
      * - Pour produits quantitatifs : cette liste est vide/null
      * - Pour produits avec référence : contient les N instances réservées
 
-     * Exemple pour 3 projecteurs réservés :
-     * instancesReservees = [PROJ-2025-001, PROJ-2025-002, PROJ-2025-003]
+     *
      */
     @ManyToMany(fetch = FetchType.LAZY)
     @JoinTable(

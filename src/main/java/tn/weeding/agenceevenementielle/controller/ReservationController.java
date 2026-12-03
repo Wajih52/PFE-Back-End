@@ -137,7 +137,7 @@ public class ReservationController {
         String username = authenticationFacade.getAuthentication().getName();
         reservationService.annulerDevisParAdmin(id, motif, username);
 
-        return ResponseEntity.ok(Map.of("message", "Devis annulé avec succès"));
+        return ResponseEntity.ok(Map.of("message", "Annulation effectuée avec succès"));
     }
 
     // ============================================

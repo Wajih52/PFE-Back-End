@@ -5,6 +5,8 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import tn.weeding.agenceevenementielle.dto.facture.FactureResponseDto;
 import tn.weeding.agenceevenementielle.dto.facture.GenererFactureRequestDto;
 import tn.weeding.agenceevenementielle.entities.*;
@@ -37,6 +39,8 @@ public class FactureServiceImpl implements FactureServiceInterface {
     private final PdfGeneratorService pdfGeneratorService;
 
     private static final double TVA_TAUX = 0.19; // 19% TVA
+
+    private final RealtimeSyncService realtimeSyncService;
 
     @Override
     public FactureResponseDto genererFacture(GenererFactureRequestDto request, String username) {
@@ -97,6 +101,8 @@ public class FactureServiceImpl implements FactureServiceInterface {
         }
 
         log.info(" Facture générée : {}", facture.getNumeroFacture());
+
+        notifierMiseAJourFacture("FACTURE_GENEREE", facture.getReservation().getIdReservation(), "Facture " + facture.getNumeroFacture() + " générée");
         return convertToDto(facture);
     }
 
@@ -223,6 +229,7 @@ public class FactureServiceImpl implements FactureServiceInterface {
         facture = factureRepository.save(facture);
 
         log.info("Statut facture mis à jour : {} -> {}", facture.getNumeroFacture(), nouveauStatut);
+        notifierMiseAJourFacture("FACTURE_STATUT_MODIFIE", facture.getReservation().getIdReservation(), null);
         return convertToDto(facture);
     }
 
@@ -258,6 +265,9 @@ public class FactureServiceImpl implements FactureServiceInterface {
             facture = factureRepository.save(facture);
 
             log.info(" Facture mise à jour : {}", facture.getNumeroFacture());
+
+            notifierMiseAJourFacture("FACTURE_MISE_A_JOUR", facture.getReservation().getIdReservation(), "Facture " + facture.getNumeroFacture() + " mise à jour");
+
             return convertToDto(facture);
         } catch (DocumentException | IOException e) {
             log.error(" Erreur mise à jour PDF : {}", e.getMessage());
@@ -440,6 +450,22 @@ public class FactureServiceImpl implements FactureServiceInterface {
         } catch (Exception e) {
             log.error(" Erreur lors de la mise à jour de la facture DEVIS : {}",
                     e.getMessage(), e);
+        }
+    }
+
+
+    private void notifierMiseAJourFacture(String action, Long idReservation, String message) {
+        Runnable envoi = () -> realtimeSyncService.notifyUpdate("FACTURE", action, idReservation, message);
+
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    envoi.run();
+                }
+            });
+        } else {
+            envoi.run();
         }
     }
 }

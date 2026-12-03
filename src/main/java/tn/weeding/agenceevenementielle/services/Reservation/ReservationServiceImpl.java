@@ -897,9 +897,12 @@ public class ReservationServiceImpl implements ReservationServiceInterface {
             throw new CustomException("Impossible d'annuler une réservation déjà livrée");
         }
 
+        // Sauvegarder le statut AVANT passage à ANNULE
+        boolean etaitConfirme = reservation.getStatutReservation() == StatutReservation.CONFIRME;
+
 
         // Libérer les instances si c'était confirmé
-        if (reservation.getStatutReservation() == StatutReservation.CONFIRME) {
+        if (etaitConfirme) {
             log.info("Libération du stock pour réservation CONFIRMÉE : Par {}",username);
             Reservation reservationlibere = libererStockReservation(reservation);
             reservationlibere.setStatutReservation(StatutReservation.ANNULE);
@@ -917,57 +920,99 @@ public class ReservationServiceImpl implements ReservationServiceInterface {
         }
 
         // ========================================
-        // NOTIFICATION + EMAIL CLIENT
+        // NOTIFICATION + EMAIL CLIENT (ADAPTÉS AU STATUT)
         // ========================================
 
-        StringBuilder messageNotif = new StringBuilder();
-        messageNotif.append(String.format(
-                "Votre devis %s a été annulé par notre équipe.\n\n",
-                reservation.getReferenceReservation()
-        ));
+        String titre = etaitConfirme
+                ? "Votre réservation a été annulée"
+                : "Votre devis a été annulé";
 
-        if (motif != null && !motif.isBlank()) {
-            messageNotif.append(String.format(" Motif: %s\n\n", motif));
+        String urlAction = etaitConfirme
+                ? "/client/mes-commandes"
+                : "/client/mes-devis";
+
+        //1 Message de notification en BD ---
+        StringBuilder messageNotif = new StringBuilder();
+        if (etaitConfirme) {
+            messageNotif.append(String.format(
+                    "Votre réservation confirmée %s a été annulée par notre équipe.\n\n",
+                    reservation.getReferenceReservation()
+            ));
+        } else {
+            messageNotif.append(String.format(
+                    "Votre devis %s a été annulé par notre équipe.\n\n",
+                    reservation.getReferenceReservation()
+            ));
         }
 
-        messageNotif.append("Vous pouvez créer un nouveau devis à tout moment dans votre espace client.");
+        if (motif != null && !motif.isBlank()) {
+            messageNotif.append(String.format("Motif : %s\n\n", motif));
+        }
 
-        // Créer la notification en BD
+        if (etaitConfirme && reservation.getMontantPaye() != null && reservation.getMontantPaye() > 0) {
+            messageNotif.append(String.format(
+                    "Un montant de %.2f TND avait déjà été réglé. Notre équipe vous contactera pour les modalités de remboursement.\n\n",
+                    reservation.getMontantPaye()
+            ));
+        }
+
+        messageNotif.append(etaitConfirme
+                ? "N'hésitez pas à nous contacter pour plus d'informations ou pour effectuer une nouvelle réservation."
+                : "Vous pouvez créer un nouveau devis à tout moment dans votre espace client.");
+
         NotificationRequestDto notif = NotificationRequestDto.builder()
                 .typeNotification(TypeNotification.SYSTEME_ALERTE)
-                .titre("Votre devis a été annulé")
+                .titre(titre)
                 .message(messageNotif.toString())
                 .idUtilisateur(reservation.getUtilisateur().getIdUtilisateur())
                 .idReservation(reservation.getIdReservation())
-                .urlAction("/client/mes-commandes")
+                .urlAction(urlAction)
                 .build();
 
         notificationService.creerNotification(notif);
 
-        // Envoyer email au client
+        //2 Contenu e-mail
         StringBuilder emailBody = new StringBuilder();
-        emailBody.append(String.format(
-                "Nous vous informons que votre devis %s a été annulé.\n\n",
-                reservation.getReferenceReservation()
-        ));
-
-        if (motif != null && !motif.isBlank()) {
-            emailBody.append(String.format("Raison: %s\n\n", motif));
+        if (etaitConfirme) {
+            emailBody.append(String.format(
+                    "Nous vous informons que votre réservation confirmée %s a été annulée par notre équipe.\n\n",
+                    reservation.getReferenceReservation()
+            ));
+        } else {
+            emailBody.append(String.format(
+                    "Nous vous informons que votre devis %s a été annulé.\n\n",
+                    reservation.getReferenceReservation()
+            ));
         }
 
-        emailBody.append("N'hésitez pas à créer un nouveau devis ou à nous contacter pour plus d'informations.\n\n");
+        if (motif != null && !motif.isBlank()) {
+            emailBody.append(String.format("Raison : %s\n\n", motif));
+        }
+
+        if (etaitConfirme && reservation.getMontantPaye() != null && reservation.getMontantPaye() > 0) {
+            emailBody.append(String.format(
+                    "Un paiement de %.2f TND a déjà été enregistré pour cette réservation. Notre équipe reviendra vers vous rapidement concernant son remboursement.\n\n",
+                    reservation.getMontantPaye()
+            ));
+        }
+
+        emailBody.append(etaitConfirme
+                ? "N'hésitez pas à nous contacter pour toute question ou pour planifier une nouvelle réservation.\n\n"
+                : "N'hésitez pas à créer un nouveau devis ou à nous contacter pour plus d'informations.\n\n");
         emailBody.append("L'équipe Elegant Hive reste à votre disposition.");
 
         emailService.envoyerEmailNotification(
                 reservation.getUtilisateur().getEmail(),
                 reservation.getUtilisateur().getPrenom(),
                 TypeNotification.SYSTEME_ALERTE,
-                "Votre devis a été annulé",
+                titre,
                 emailBody.toString()
         );
 
-        log.info("Notification + Email envoyés au client {} pour annulation devis",
-                reservation.getUtilisateur().getEmail());
+        log.info("Notification + Email envoyés au client {} pour annulation {}",
+                reservation.getUtilisateur().getEmail(),
+                etaitConfirme ? "réservation confirmée" : "devis");
+    
 
         realtimeSyncService.notifyUpdate(
                 "RESERVATION",
@@ -1183,7 +1228,6 @@ public class ReservationServiceImpl implements ReservationServiceInterface {
     /**
      *
      * Vérifier la disponibilité RÉELLE avant de valider un devis
-     *
      * Cette méthode est appelée juste avant de confirmer la réservation
      * pour s'assurer que le stock n'a pas été réservé entre-temps
      *
@@ -1499,9 +1543,7 @@ public class ReservationServiceImpl implements ReservationServiceInterface {
         return reference;
     }
 
-    /**
-     * Enregistrer un mouvement de stock
-     */
+
     /**
      * Enregistrer un mouvement de stock lié à une réservation
      *
@@ -1511,8 +1553,7 @@ public class ReservationServiceImpl implements ReservationServiceInterface {
      * @param reservation Réservation associée
      * @param motif Motif du mouvement
      * @param username Utilisateur ayant effectué l'action
-     *
-     * 📝 TYPES DE MOUVEMENTS GÉRÉS :
+     * TYPES DE MOUVEMENTS GÉRÉS :
      * - RESERVATION : Allocation du stock pour une réservation
      * - ANNULATION_RESERVATION : Libération du stock
      * - LIVRAISON : Sortie physique du stock

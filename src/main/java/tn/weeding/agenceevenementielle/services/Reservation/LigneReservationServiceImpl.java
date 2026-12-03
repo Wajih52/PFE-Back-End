@@ -87,6 +87,15 @@ public class LigneReservationServiceImpl implements LigneReservationServiceInter
         // Sauvegarder la ligne
         ligne = ligneReservationRepo.save(ligne);
         log.info("Ligne créée avec ID: {}", ligne.getIdLigneReservation());
+
+        // Garder le Set en mémoire cohérent avec la base
+        if (reservation.getLigneReservations() != null) {
+            reservation.getLigneReservations().add(ligne);
+        }
+
+        // Recalculer la période globale de la réservation (min dateDebut / max dateFin)
+        recalculerDatesReservation(reservation);
+
         //  Recalculer le montant total
         double ancienMontant = reservation.getMontantTotal() != null ? reservation.getMontantTotal() : 0.0;
         double nouveauMontant = montantCalculService.recalculerEtMettreAJourMontantTotal(reservation);
@@ -137,6 +146,9 @@ public class LigneReservationServiceImpl implements LigneReservationServiceInter
                     username
             );
         }
+
+        // Régénérer automatiquement la facture (DEVIS / PRO_FORMA / FINALE)
+        mettreAJourFactureSiNecessaire(reservation, username);
 
         return toDto(ligne);
     }
@@ -380,6 +392,9 @@ public class LigneReservationServiceImpl implements LigneReservationServiceInter
 
         ligne = ligneReservationRepo.save(ligne);
         log.info("Ligne modifiée avec succès");
+
+        // Recalculer la période globale de la réservation (min dateDebut / max dateFin)
+        recalculerDatesReservation(reservation);
 
         // --------------------------------------------------------------
         //  RECALCUL DU MONTANT TOTAL
@@ -632,6 +647,7 @@ public class LigneReservationServiceImpl implements LigneReservationServiceInter
      * Libère automatiquement le stock et les instances
      */
     @Override
+    @Transactional
     public void supprimerLigneReservation(Long id, String username) {
         log.info("Suppression de la ligne de réservation ID: {}", id);
 
@@ -651,6 +667,12 @@ public class LigneReservationServiceImpl implements LigneReservationServiceInter
                     "Impossible de supprimer une ligne d'une réservation en cours. "
             );
         }
+        //Copier les instances en mémoire AVANT la suppression de la ligne
+        List<InstanceProduit> instancesDeLaLigne = new ArrayList<>();
+        if (produit.getTypeProduit() == TypeProduit.AVEC_REFERENCE
+                && ligne.getInstancesReservees() != null) {
+            instancesDeLaLigne.addAll(ligne.getInstancesReservees());
+        }
 
         if (reservation.getStatutReservation() == StatutReservation.EN_ATTENTE) {
             log.warn("Suppression d'une ligne ACTIVE (dateDebut: {}, aujourd'hui: {})",
@@ -667,13 +689,13 @@ public class LigneReservationServiceImpl implements LigneReservationServiceInter
                         produit.getQuantiteDisponible());
             } else {
                 // Libérer les instances
-                if (ligne.getInstancesReservees() != null && !ligne.getInstancesReservees().isEmpty()) {
-                    for (InstanceProduit instance : ligne.getInstancesReservees()) {
+                if (!instancesDeLaLigne.isEmpty()) {
+                    for (InstanceProduit instance : instancesDeLaLigne) {
                         instance.setStatut(StatutInstance.DISPONIBLE);
                         instanceProduitRepo.save(instance);
-                        produit.setQuantiteDisponible(produit.getQuantiteDisponible()-1);
+                        produit.setQuantiteDisponible(produit.getQuantiteDisponible()+1);
                     }
-                    log.info("{} instances libérées", ligne.getInstancesReservees().size());
+                    log.info("{} instances libérees", instancesDeLaLigne.size());
                     produitRepo.save(produit);
                 }
             }
@@ -686,32 +708,19 @@ public class LigneReservationServiceImpl implements LigneReservationServiceInter
 
 
 
+        // Garder le Set en mémoire cohérent avec la base
+        if (reservation.getLigneReservations() != null) {
+            reservation.getLigneReservations().remove(ligne);
+        }
+
         // Supprimer la ligne
         ligneReservationRepo.delete(ligne);
+        ligneReservationRepo.flush();
         log.info("Ligne supprimée avec succès");
 
-        // 2- Recalculer les dates de la réservation
-        List<LigneReservation> lignesRestantes = ligneReservationRepo
-                .findByReservation_IdReservation(reservation.getIdReservation());
 
-        if (!lignesRestantes.isEmpty()) {
-            LocalDate minDebut = lignesRestantes.stream()
-                    .map(LigneReservation::getDateDebut)
-                    .min(Comparator.naturalOrder())
-                    .orElse(reservation.getDateDebut());
-
-            LocalDate maxFin = lignesRestantes.stream()
-                    .map(LigneReservation::getDateFin)
-                    .max(Comparator.naturalOrder())
-                    .orElse(reservation.getDateFin());
-
-            reservation.setDateDebut(minDebut);
-            reservation.setDateFin(maxFin);
-            log.info("Dates réservation recalculées: {} → {}", minDebut, maxFin);
-        } else {
-            log.warn("Plus aucune ligne dans la réservation {}",
-                    reservation.getReferenceReservation());
-        }
+        // Recalculer la période globale de la réservation (min dateDebut / max dateFin)
+        recalculerDatesReservation(reservation);
 
         // 3- Recalculer le montant total
         double ancienMontant = reservation.getMontantTotal() != null ? reservation.getMontantTotal() : 0.0;
@@ -739,8 +748,8 @@ public class LigneReservationServiceImpl implements LigneReservationServiceInter
             );
         } else {
             // Pour instances
-            if (ligne.getInstancesReservees() != null && !ligne.getInstancesReservees().isEmpty()) {
-                for (InstanceProduit instance : ligne.getInstancesReservees()) {
+            if (!instancesDeLaLigne.isEmpty()) {
+                for (InstanceProduit instance : instancesDeLaLigne) {
                     enregistrerMouvementInstance(
                             instance,
                             TypeMouvement.ANNULATION_RESERVATION,
@@ -1038,5 +1047,34 @@ public class LigneReservationServiceImpl implements LigneReservationServiceInter
 
         log.debug(" Mouvement instance: {} - {}",
                 instance.getNumeroSerie(), type);
+    }
+
+    /**
+     * Recalculer la période globale de la réservation :
+     * dateDebut = plus petite dateDebut des lignes
+     * dateFin   = plus grande dateFin des lignes
+     */
+    private void recalculerDatesReservation(Reservation reservation) {
+        List<LigneReservation> lignes = ligneReservationRepo
+                .findByReservation_IdReservation(reservation.getIdReservation());
+
+        if (lignes.isEmpty()) {
+            log.warn("Plus aucune ligne dans la réservation {}", reservation.getReferenceReservation());
+            return;
+        }
+
+        LocalDate minDebut = lignes.stream()
+                .map(LigneReservation::getDateDebut)
+                .min(Comparator.naturalOrder())
+                .orElse(reservation.getDateDebut());
+
+        LocalDate maxFin = lignes.stream()
+                .map(LigneReservation::getDateFin)
+                .max(Comparator.naturalOrder())
+                .orElse(reservation.getDateFin());
+
+        reservation.setDateDebut(minDebut);
+        reservation.setDateFin(maxFin);
+        log.info("Dates réservation recalculées: {} → {}", minDebut, maxFin);
     }
 }
