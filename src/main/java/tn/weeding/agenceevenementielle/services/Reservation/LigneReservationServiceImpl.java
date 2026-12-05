@@ -99,6 +99,7 @@ public class LigneReservationServiceImpl implements LigneReservationServiceInter
         //  Recalculer le montant total
         double ancienMontant = reservation.getMontantTotal() != null ? reservation.getMontantTotal() : 0.0;
         double nouveauMontant = montantCalculService.recalculerEtMettreAJourMontantTotal(reservation);
+        verifierEtSynchroniserPaiement(reservation, nouveauMontant);
         reservationRepo.save(reservation);
 
         log.info("Montant recalculé aprés Ajout nouvelle ligne: {}DT → {}DT (différence: {}DT)",
@@ -401,6 +402,8 @@ public class LigneReservationServiceImpl implements LigneReservationServiceInter
         //---------------------------------------------------------------
         double ancienMontant = reservation.getMontantTotal() != null ? reservation.getMontantTotal() : 0.0;
         double nouveauMontant = montantCalculService.recalculerEtMettreAJourMontantTotal(reservation);
+        verifierEtSynchroniserPaiement(reservation, nouveauMontant);
+
         reservationRepo.save(reservation);
 
         log.info(" Montant recalculé aprés modification: {}DT → {}DT (différence: {}DT)",
@@ -667,6 +670,14 @@ public class LigneReservationServiceImpl implements LigneReservationServiceInter
                     "Impossible de supprimer une ligne d'une réservation en cours. "
             );
         }
+
+        // Empêcher de vider complètement une réservation
+        if (ligneReservationRepo.findByReservation_IdReservation(reservation.getIdReservation()).size() <= 1) {
+            throw new CustomException(
+                    "Impossible de supprimer le dernier produit de la réservation. Veuillez plutôt annuler la réservation."
+            );
+        }
+
         //Copier les instances en mémoire AVANT la suppression de la ligne
         List<InstanceProduit> instancesDeLaLigne = new ArrayList<>();
         if (produit.getTypeProduit() == TypeProduit.AVEC_REFERENCE
@@ -725,6 +736,7 @@ public class LigneReservationServiceImpl implements LigneReservationServiceInter
         // 3- Recalculer le montant total
         double ancienMontant = reservation.getMontantTotal() != null ? reservation.getMontantTotal() : 0.0;
         double nouveauMontant = montantCalculService.recalculerEtMettreAJourMontantTotal(reservation);
+        verifierEtSynchroniserPaiement(reservation, nouveauMontant);
         reservationRepo.save(reservation);
 
         log.info("Montant recalculé: {}DT → {}DT (différence: {}DT)",
@@ -1076,5 +1088,29 @@ public class LigneReservationServiceImpl implements LigneReservationServiceInter
         reservation.setDateDebut(minDebut);
         reservation.setDateFin(maxFin);
         log.info("Dates réservation recalculées: {} → {}", minDebut, maxFin);
+    }
+
+    /**
+     * Vérifie que le nouveau total reste supérieur ou égal au montant déjà payé,
+     * puis synchronise le statut de paiement de la réservation.
+     */
+    private void verifierEtSynchroniserPaiement(Reservation reservation, double nouveauMontantTotal) {
+        double montantPaye = reservation.getMontantPaye() != null ? reservation.getMontantPaye() : 0.0;
+
+        if (montantPaye > nouveauMontantTotal + 0.01) {
+            throw new CustomException(String.format(
+                    "Modification impossible : le nouveau montant total (%.2f DT) est inférieur au montant déjà payé (%.2f DT). Veuillez contacter l'administration.",
+                    nouveauMontantTotal,
+                    montantPaye
+            ));
+        }
+
+        if (montantPaye <= 0.01) {
+            reservation.setStatutPaiement(StatutPaiementRes.EN_ATTENTE_PAIEMENT);
+        } else if (montantPaye >= nouveauMontantTotal - 0.01) {
+            reservation.setStatutPaiement(StatutPaiementRes.TOTALEMENT_PAYE);
+        } else {
+            reservation.setStatutPaiement(StatutPaiementRes.PARTIELLEMENT_PAYE);
+        }
     }
 }

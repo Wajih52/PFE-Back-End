@@ -345,44 +345,35 @@ public class PdfGeneratorService {
         table.setHorizontalAlignment(Element.ALIGN_RIGHT);
         table.setWidths(new float[]{60, 40});
 
-        // 1- Calculer le montant total AVANT remise (somme brute des lignes)
         double montantTotalSansRemise = 0.0;
         for (LigneReservation ligne : reservation.getLigneReservations()) {
             long nbrJours = calculerNombreJours(ligne.getDateDebut(), ligne.getDateFin());
             montantTotalSansRemise += ligne.getQuantite() * ligne.getPrixUnitaire() * nbrJours;
         }
 
-        // 2- Calculer le HT depuis le total TTC AVANT remise
-        double montantHT_SansRemise = montantTotalSansRemise / (1 + TVA_TAUX);
-
-        // 3- Afficher montantHT_SansRemise
-        ajouterLigneTotaux(table, "Sous-total HT :", String.format("%.2f DT", montantHT_SansRemise));
-
-        // 4- Calculer et afficher montantTVA (TVA sur le montant sans remise)
-        double montantTVA = montantHT_SansRemise * TVA_TAUX;
-        ajouterLigneTotaux(table, String.format("TVA (%.0f%%) :", TVA_TAUX * 100), String.format("%.2f DT", montantTVA));
-
-        // 5- Afficher montantTotalSansRemise
-        ajouterLigneTotaux(table, "Total TTC (sans remise) :", String.format("%.2f DT", montantTotalSansRemise));
-
-        // 6- Calculer et afficher montantRemise
         double montantRemise = 0.0;
+        String labelRemise = null;
 
         if (reservation.getRemiseMontant() != null && reservation.getRemiseMontant() > 0) {
-            // Remise en MONTANT
             montantRemise = reservation.getRemiseMontant();
-            ajouterLigneTotaux(table, "Remise :", String.format("-%.2f DT", montantRemise));
-        }
-        else if (reservation.getRemisePourcentage() != null && reservation.getRemisePourcentage() > 0) {
-            // Remise en POURCENTAGE
+            labelRemise = "Remise :";
+        } else if (reservation.getRemisePourcentage() != null && reservation.getRemisePourcentage() > 0) {
             montantRemise = montantTotalSansRemise * (reservation.getRemisePourcentage() / 100.0);
-            ajouterLigneTotaux(table,
-                    String.format("Remise (%.0f%%) :", reservation.getRemisePourcentage()),
-                    String.format("-%.2f DT", montantRemise));
+            labelRemise = String.format("Remise (%.0f%%) :", reservation.getRemisePourcentage());
         }
 
-        // 7- Calculer et afficher montantTotalApresRemise
-        double montantTotalApresRemise = montantTotalSansRemise - montantRemise;
+        double montantTotalApresRemise = Math.max(0.0, montantTotalSansRemise - montantRemise);
+        double montantHT = montantTotalApresRemise / (1 + TVA_TAUX);
+        double montantTVA = montantTotalApresRemise - montantHT;
+
+        // Afficher le total avant remise et la remise uniquement si une remise est active
+        if (montantRemise > 0 && labelRemise != null) {
+            ajouterLigneTotaux(table, "Total TTC (sans remise) :", String.format("%.2f DT", montantTotalSansRemise));
+            ajouterLigneTotaux(table, labelRemise, String.format("-%.2f DT", montantRemise));
+        }
+
+        ajouterLigneTotaux(table, "Sous-total HT :", String.format("%.2f DT", montantHT));
+        ajouterLigneTotaux(table, String.format("TVA (%.0f%%) :", TVA_TAUX * 100), String.format("%.2f DT", montantTVA));
 
         PdfPCell cell1 = new PdfPCell(new Phrase("TOTAL TTC :", HEADER_FONT));
         cell1.setBorder(Rectangle.NO_BORDER);

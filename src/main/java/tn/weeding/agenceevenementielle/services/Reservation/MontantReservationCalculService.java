@@ -132,30 +132,61 @@ public class MontantReservationCalculService {
      * 4. Retourne l'ancien montant pour traçabilité
      */
     public double recalculerEtMettreAJourMontantTotal(Reservation reservation) {
-        double ancienMontant = reservation.getMontantTotal() != null ?
-                reservation.getMontantTotal() : 0.0;
+        double ancienMontantNet = reservation.getMontantTotal() != null
+                ? reservation.getMontantTotal() : 0.0;
+        double ancienMontantBrut = reservation.getMontantOriginal() != null
+                ? reservation.getMontantOriginal() : ancienMontantNet;
 
-        double nouveauMontant = recalculerMontantTotal(reservation);
+        //  Calculer le nouveau total BRUT à partir des lignes actuelles
+        double nouveauMontantBrut = recalculerMontantTotal(reservation);
 
-        if(nouveauMontant > ancienMontant ) {
-            if (reservation.getRemisePourcentage() != null && reservation.getRemisePourcentage() > 0) {
-                double remise = nouveauMontant * (reservation.getRemisePourcentage() / 100.0);
-                nouveauMontant -= remise;
+        //  Vérifier si une remise globale est actuellement active
+        boolean aRemisePourcentage = reservation.getRemisePourcentage() != null
+                && reservation.getRemisePourcentage() > 0;
+        boolean aRemiseMontant = reservation.getRemiseMontant() != null
+                && reservation.getRemiseMontant() > 0;
+        boolean aUneRemise = aRemisePourcentage || aRemiseMontant;
+
+        // Détecter une diminution du volume de commande (tolérance 0.01 DT)
+        boolean montantBrutADiminue = nouveauMontantBrut < (ancienMontantBrut - 0.01);
+
+        double nouveauMontantNet = nouveauMontantBrut;
+
+        if (montantBrutADiminue && aUneRemise) {
+            // Baisse du brut -> annulation automatique de la remise commerciale
+            log.warn("Réservation {} : montant brut diminué ({}DT → {}DT). Annulation automatique de la remise (fixe: {}DT, %: {}%).",
+                    reservation.getReferenceReservation(),
+                    ancienMontantBrut,
+                    nouveauMontantBrut,
+                    reservation.getRemiseMontant(),
+                    reservation.getRemisePourcentage());
+
+            reservation.setRemiseMontant(0.0);
+            reservation.setRemisePourcentage(0.0);
+            nouveauMontantNet = nouveauMontantBrut;
+        } else if (aUneRemise) {
+            // Brut stable ou en hausse -> on conserve la remise active
+            if (aRemisePourcentage) {
+                double remise = nouveauMontantBrut * (reservation.getRemisePourcentage() / 100.0);
+                nouveauMontantNet = nouveauMontantBrut - remise;
+            } else if (aRemiseMontant) {
+                nouveauMontantNet = nouveauMontantBrut - reservation.getRemiseMontant();
             }
-            if (reservation.getRemiseMontant() != null && reservation.getRemiseMontant() > 0) {
-                nouveauMontant -= reservation.getRemiseMontant();
-            }
-            reservation.setMontantTotal(nouveauMontant);
-        }else {
-            reservation.setMontantTotal(nouveauMontant);
-        }
-        if (Math.abs(ancienMontant - nouveauMontant) > 0.01) {
-            log.info("Montant total modifié : {}DT → {}DT (différence: {}DT)",
-                    ancienMontant,
-                    nouveauMontant,
-                    nouveauMontant - ancienMontant);
+            nouveauMontantNet = Math.max(0.0, nouveauMontantNet);
         }
 
-        return nouveauMontant;
+        // 4. Mettre à jour les deux montants de façon cohérente
+        reservation.setMontantOriginal(nouveauMontantBrut);
+        reservation.setMontantTotal(nouveauMontantNet);
+
+        if (Math.abs(ancienMontantNet - nouveauMontantNet) > 0.01) {
+            log.info("Montant total modifié : {}DT → {}DT (brut: {}DT, différence net: {}DT)",
+                    ancienMontantNet,
+                    nouveauMontantNet,
+                    nouveauMontantBrut,
+                    nouveauMontantNet - ancienMontantNet);
+        }
+
+        return nouveauMontantNet;
     }
 }

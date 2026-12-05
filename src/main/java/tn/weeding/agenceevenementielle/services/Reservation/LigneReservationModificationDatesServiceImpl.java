@@ -10,10 +10,13 @@ import tn.weeding.agenceevenementielle.dto.modifDateReservation.ModifierPlusieur
 import tn.weeding.agenceevenementielle.dto.modifDateReservation.ModifierUneLigneRequestDto;
 import tn.weeding.agenceevenementielle.dto.reservation.ReservationResponseDto;
 import tn.weeding.agenceevenementielle.entities.*;
+import tn.weeding.agenceevenementielle.entities.enums.StatutPaiementRes;
+import tn.weeding.agenceevenementielle.entities.enums.TypeFacture;
 import tn.weeding.agenceevenementielle.entities.enums.TypeProduit;
 import tn.weeding.agenceevenementielle.exceptions.CustomException;
 import tn.weeding.agenceevenementielle.exceptions.ReservationException;
 import tn.weeding.agenceevenementielle.repository.*;
+import tn.weeding.agenceevenementielle.services.FactureServiceInterface;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -37,6 +40,7 @@ public class LigneReservationModificationDatesServiceImpl implements LigneReserv
     private final MontantReservationCalculService montantCalculService;
     private final UtilisateurRepository utilisateurRepo;
     private final UtilisateurRoleRepository utilisateurRoleRepo;
+    private final FactureServiceInterface factureService;
 
     // ============================================
     // MODIFIER UNE SEULE LIGNE
@@ -121,12 +125,18 @@ public class LigneReservationModificationDatesServiceImpl implements LigneReserv
         recalculerDatesReservation(reservation);
 
         // 6- RECALCULER LE MONTANT TOTAL
+        boolean avaitRemise = aUneRemiseActive(reservation);
+        recalculerDatesReservation(reservation);
         double nouveauMontantTotal = montantCalculService.recalculerEtMettreAJourMontantTotal(reservation);
+        verifierEtSynchroniserPaiement(reservation, nouveauMontantTotal);
+        boolean remiseAnnulee = avaitRemise && !aUneRemiseActive(reservation);
+
         reservationRepo.save(reservation);
 
         // 7- Ajouter un commentaire d'historique
+        String infoRemise = remiseAnnulee ? " (Remise commerciale annulée suite à la baisse du montant)" : "";
         String commentaire = String.format(
-                "[%s] Modification ligne #%d (%s):%n Dates changées de %s→%s vers %s→%s.%n Motif: %s.%n Responsable: %s%n",
+                "[%s] Modification ligne #%d (%s):%n Dates changées de %s→%s vers %s→%s.%n%s Motif: %s.%n Responsable: %s%n",
                 LocalDateTime.now(),
                 idLigne,
                 ligne.getProduit().getNomProduit(),
@@ -134,10 +144,12 @@ public class LigneReservationModificationDatesServiceImpl implements LigneReserv
                 ancienneDateFin,
                 request.getNouvelleDateDebut(),
                 request.getNouvelleDateFin(),
+                remiseAnnulee ? " Remise annulée automatiquement.\n" : "",
                 request.getMotif() != null ? request.getMotif() : "Non spécifié",
                 username
         );
         ajouterCommentaireHistorique(reservation, commentaire);
+        mettreAJourFactureSiNecessaire(reservation, username);
 
         // 8- Construire la réponse
         return construireReponse(
@@ -151,8 +163,8 @@ public class LigneReservationModificationDatesServiceImpl implements LigneReserv
                         request.getNouvelleDateDebut(),
                         request.getNouvelleDateFin()
                 )),
-                String.format("Ligne #%d modifiée avec succès.%n Montant : %.2fDT → %.2fDT%n",
-                        idLigne, ancienMontantTotal, nouveauMontantTotal),
+                String.format("Ligne #%d modifiée avec succès.%n Montant : %.2fDT → %.2fDT%s%n",
+                        idLigne, ancienMontantTotal, nouveauMontantTotal, infoRemise),
                 ancienMontantTotal,
                 nouveauMontantTotal
         );
@@ -324,29 +336,36 @@ public class LigneReservationModificationDatesServiceImpl implements LigneReserv
         recalculerDatesReservation(reservation);
 
         // 4-  RECALCULER LE MONTANT TOTAL
+        boolean avaitRemise = aUneRemiseActive(reservation);
+        recalculerDatesReservation(reservation);
         double nouveauMontantTotal = montantCalculService.recalculerEtMettreAJourMontantTotal(reservation);
+        verifierEtSynchroniserPaiement(reservation, nouveauMontantTotal);
+        boolean remiseAnnulee = avaitRemise && !aUneRemiseActive(reservation);
+
         reservationRepo.save(reservation);
 
         // 5- Ajouter un commentaire d'historique AVEC changement de montant
+        String infoRemise = remiseAnnulee ? " (Remise commerciale annulée suite à la baisse du montant)" : "";
         String commentaire = String.format(
-                "[%s] Modification de %d lignes spécifiques.%n Montant : %.2fDT → %.2fDT (différence: %+.2fDT).%n Motif: %s.%n",
+                "[%s] Modification de %d lignes spécifiques.%n Montant : %.2fDT → %.2fDT (différence: %+.2fDT).%s%n Motif: %s.%n",
                 LocalDateTime.now(),
                 request.getModifications().size(),
                 ancienMontantTotal,
                 nouveauMontantTotal,
                 nouveauMontantTotal - ancienMontantTotal,
+                infoRemise,
                 request.getMotif() != null ? request.getMotif() : "Non spécifié"
         );
         ajouterCommentaireHistorique(reservation, commentaire);
+        mettreAJourFactureSiNecessaire(reservation, username);
 
-        // 6- Construire la réponse
         return construireReponse(
                 reservation,
                 ancienneDateDebutRes,
                 ancienneDateFinRes,
                 detailsLignes,
-                String.format("%d lignes modifiées.%n Montant : %.2fDT → %.2fDT%n",
-                        request.getModifications().size(), ancienMontantTotal, nouveauMontantTotal),
+                String.format("%d lignes modifiées.%n Montant : %.2fDT → %.2fDT%s%n",
+                        request.getModifications().size(), ancienMontantTotal, nouveauMontantTotal, infoRemise),
                 ancienMontantTotal,
                 nouveauMontantTotal
         );
@@ -575,5 +594,50 @@ public class LigneReservationModificationDatesServiceImpl implements LigneReserv
                 .orElseThrow(() -> new CustomException(
                         "Ligne de réservation avec ID " + idLigne + " introuvable"
                 ));
+    }
+
+    private boolean aUneRemiseActive(Reservation reservation) {
+        return (reservation.getRemiseMontant() != null && reservation.getRemiseMontant() > 0)
+                || (reservation.getRemisePourcentage() != null && reservation.getRemisePourcentage() > 0);
+    }
+
+    private void verifierEtSynchroniserPaiement(Reservation reservation, double nouveauMontantTotal) {
+        double montantPaye = reservation.getMontantPaye() != null ? reservation.getMontantPaye() : 0.0;
+
+        if (montantPaye > nouveauMontantTotal + 0.01) {
+            throw new CustomException(String.format(
+                    "Modification impossible : le nouveau montant total (%.2f DT) est inférieur au montant déjà payé (%.2f DT). Veuillez contacter l'administration.",
+                    nouveauMontantTotal,
+                    montantPaye
+            ));
+        }
+
+        if (montantPaye <= 0.01) {
+            reservation.setStatutPaiement(StatutPaiementRes.EN_ATTENTE_PAIEMENT);
+        } else if (montantPaye >= nouveauMontantTotal - 0.01) {
+            reservation.setStatutPaiement(StatutPaiementRes.TOTALEMENT_PAYE);
+        } else {
+            reservation.setStatutPaiement(StatutPaiementRes.PARTIELLEMENT_PAYE);
+        }
+    }
+
+    private void mettreAJourFactureSiNecessaire(Reservation reservation, String username) {
+        try {
+            TypeFacture typeFacture = switch (reservation.getStatutReservation()) {
+                case EN_ATTENTE -> TypeFacture.DEVIS;
+                case CONFIRME -> TypeFacture.PRO_FORMA;
+                case TERMINE -> TypeFacture.FINALE;
+                default -> null;
+            };
+            if (typeFacture != null) {
+                factureService.genererOuMettreAJourFacture(
+                        reservation.getIdReservation(),
+                        typeFacture,
+                        username
+                );
+            }
+        } catch (Exception e) {
+            log.error("Erreur mise à jour facture après modification de dates : {}", e.getMessage());
+        }
     }
 }

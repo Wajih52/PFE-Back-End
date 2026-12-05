@@ -437,6 +437,9 @@ public class ReservationServiceImpl implements ReservationServiceInterface {
             throw new CustomException("Seuls les devis en attente peuvent être modifiés");
         }
 
+        // Sauvegarder l'ancien montant final pour l'affichage dans la notification
+        double ancienMontantTotal = reservation.getMontantTotal() != null ? reservation.getMontantTotal() : 0.0;
+
         // 1. Modifier les lignes individuelles (prix unitaire, quantité)
         if (modificationDto.getLignesModifiees() != null) {
             for (LigneModificationDto ligneModif : modificationDto.getLignesModifiees()) {
@@ -460,30 +463,38 @@ public class ReservationServiceImpl implements ReservationServiceInterface {
             }
         }
 
-        // 2. Recalculer le montant original
-        double montantOriginal2 = reservation.getLigneReservations().stream()
+        // 2. Recalculer le montant BRUT actuel et le stocker dans montantOriginal
+        double montantBrut = reservation.getLigneReservations().stream()
                 .mapToDouble(ligne -> ligne.getQuantite() * ligne.getPrixUnitaire()*
                         (ChronoUnit.DAYS.between(ligne.getDateDebut(), ligne.getDateFin()) + 1))
                 .sum();
+        reservation.setMontantOriginal(montantBrut);
 
         // 3. Appliquer les remises
-        double montantFinal = montantOriginal2;
+        double montantFinal = montantBrut;
         reservation.setRemisePourcentage(0.0);
         reservation.setRemiseMontant(0.0);
 
         if (modificationDto.getRemisePourcentage() != null && modificationDto.getRemisePourcentage() > 0) {
-            double remise = montantOriginal2 * (modificationDto.getRemisePourcentage() / 100.0);
-            montantFinal -= remise;
-            log.info(" Remise de {}%: -{} TND", modificationDto.getRemisePourcentage(), remise);
+
+            double remise = montantBrut * (modificationDto.getRemisePourcentage() / 100.0);
+            montantFinal = montantBrut - remise;
             reservation.setRemisePourcentage(modificationDto.getRemisePourcentage());
             reservation.setRemiseMontant(0.0);
-        }
+            log.info(" Remise de {}%: -{} TND", modificationDto.getRemisePourcentage(), remise);
 
-        if (modificationDto.getRemiseMontant() != null && modificationDto.getRemiseMontant() > 0) {
-            montantFinal -= modificationDto.getRemiseMontant();
-            log.info(" Remise fixe: -{} TND", modificationDto.getRemiseMontant());
+        }else if (modificationDto.getRemiseMontant() != null && modificationDto.getRemiseMontant() > 0) {
+
+            if (modificationDto.getRemiseMontant() > montantBrut) {
+                throw new CustomException(String.format(
+                        "La remise fixe (%.2f DT) ne peut pas dépasser le montant brut du devis (%.2f DT)",
+                        modificationDto.getRemiseMontant(), montantBrut
+                ));
+            }
+            montantFinal = montantBrut - modificationDto.getRemiseMontant();
             reservation.setRemiseMontant(modificationDto.getRemiseMontant());
             reservation.setRemisePourcentage(0.0);
+            log.info(" Remise fixe: -{} TND", modificationDto.getRemiseMontant());
         }
 
         // S'assurer que le montant ne soit pas négatif
@@ -495,8 +506,6 @@ public class ReservationServiceImpl implements ReservationServiceInterface {
         reservation.setCommentaireAdmin(modificationDto.getCommentaireAdmin());
         reservation.setDateExpirationDevis(LocalDateTime.now().plusDays(2));
         reservation.setValidationAutomatique(false);
-
-
         reservationRepo.save(reservation);
 
         log.info(" Devis modifié - Montant original: {} TND, Montant final: {} TND",

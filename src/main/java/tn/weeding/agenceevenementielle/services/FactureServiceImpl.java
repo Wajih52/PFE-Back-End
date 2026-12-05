@@ -278,52 +278,12 @@ public class FactureServiceImpl implements FactureServiceInterface {
     // ===== MÉTHODES PRIVÉES =====
 
     private Facture creerFacture(Reservation reservation, TypeFacture typeFacture, String username) {
-        // Générer le numéro
         String numeroFacture = codeGeneratorService.genererNumeroFacture(typeFacture);
-
-        // 1- Calculer le montant total AVANT remise (montant brut des lignes)
-        double montantTotalSansRemise = 0.0;
-        for (LigneReservation ligne : reservation.getLigneReservations()) {
-            // Calculer le nombre de jours
-            long nbrJours = java.time.temporal.ChronoUnit.DAYS.between(
-                    ligne.getDateDebut(),
-                    ligne.getDateFin()
-            ) + 1;
-
-            montantTotalSansRemise += ligne.getQuantite() * ligne.getPrixUnitaire() * nbrJours;
-        }
-
-        // 2- Calculer le HT depuis le total TTC AVANT remise
-        double montantHT_SansRemise = montantTotalSansRemise / (1 + TVA_TAUX);
-
-        // 3- Calculer  montantTVA (TVA sur le montant sans remise)
-        double montantTVA = montantHT_SansRemise * TVA_TAUX;
-
-        // 4 Calculer le montant de la remise
-        double montantRemise = 0.0;
-
-        if (reservation.getRemiseMontant() != null && reservation.getRemiseMontant() > 0) {
-            // Remise en MONTANT FIXE
-            montantRemise = reservation.getRemiseMontant();
-        }
-        else if (reservation.getRemisePourcentage() != null && reservation.getRemisePourcentage() > 0) {
-            // Remise en POURCENTAGE
-            montantRemise = montantTotalSansRemise * (reservation.getRemisePourcentage() / 100.0);
-        }
-
-        // 5- Calculer  montantTotalApresRemise
-        double montantTotalApresRemise = montantTotalSansRemise - montantRemise;
-
-
-        // 6 Déterminer le statut initial
         StatutFacture statut = determinerStatutInitial(typeFacture);
-
-        // 7 Calculer la date d'échéance (30 jours par défaut pour facture finale)
         LocalDate dateEcheance = typeFacture == TypeFacture.FINALE
                 ? LocalDate.now().plusDays(30)
                 : null;
 
-        // 8 Créer la facture
         Facture facture = new Facture();
         facture.setReservation(reservation);
         facture.setNumeroFacture(numeroFacture);
@@ -332,14 +292,14 @@ public class FactureServiceImpl implements FactureServiceInterface {
         facture.setDateCreation(LocalDateTime.now());
         facture.setDateEcheance(dateEcheance);
 
-        // Montants
-        facture.setMontantHT(montantHT_SansRemise);
-        facture.setMontantTVA(montantTVA);
-        facture.setMontantRemise(montantRemise);
-        facture.setMontantTTC(montantTotalSansRemise);
+        // le même calcul unique lors d'une régénération
+        mettreAJourMontantsFacture(facture, reservation);
 
-        log.info(" Calculs facture : Total sans remise={}DT, Remise={}DT, HT={}DT, TVA={}DT, TTC={}DT",
-                montantTotalSansRemise, montantRemise, montantHT_SansRemise, montantTVA, montantTotalApresRemise);
+        log.info("Calculs facture : Remise={}DT, HT={}DT, TVA={}DT, TTC={}DT",
+                facture.getMontantRemise(),
+                facture.getMontantHT(),
+                facture.getMontantTVA(),
+                facture.getMontantTTC());
 
         return facture;
     }
@@ -401,8 +361,8 @@ public class FactureServiceImpl implements FactureServiceInterface {
             montantRemise = montantTotalSansRemise * (reservation.getRemisePourcentage() / 100.0);
         }
 
-        double montantTTC = reservation.getMontantTotal();
-        double montantHT = montantTTC / 1.19;
+        double montantTTC = Math.max(0.0, montantTotalSansRemise - montantRemise);
+        double montantHT = montantTTC / (1 + TVA_TAUX);
         double montantTVA = montantTTC - montantHT;
 
         facture.setMontantHT(montantHT);
@@ -417,7 +377,7 @@ public class FactureServiceImpl implements FactureServiceInterface {
      *  Met à jour la facture DEVIS de manière sûre
      *
      */
-    @Transactional(readOnly = true)
+    @Transactional
     public void mettreAJourFactureDevisSafe(Long idReservation) {
         try {
             log.info(" Mise à jour sécurisée de la facture DEVIS pour réservation {}", idReservation);
