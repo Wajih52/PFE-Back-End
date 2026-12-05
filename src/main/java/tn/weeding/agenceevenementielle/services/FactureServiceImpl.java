@@ -12,6 +12,7 @@ import tn.weeding.agenceevenementielle.dto.facture.GenererFactureRequestDto;
 import tn.weeding.agenceevenementielle.entities.*;
 import tn.weeding.agenceevenementielle.entities.enums.StatutFacture;
 import tn.weeding.agenceevenementielle.entities.enums.StatutLivraison;
+import tn.weeding.agenceevenementielle.entities.enums.StatutPaiementRes;
 import tn.weeding.agenceevenementielle.entities.enums.TypeFacture;
 import tn.weeding.agenceevenementielle.exceptions.CustomException;
 import tn.weeding.agenceevenementielle.repository.FactureRepository;
@@ -23,6 +24,7 @@ import java.nio.file.Paths;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.stream.Collectors;
@@ -58,26 +60,28 @@ public class FactureServiceImpl implements FactureServiceInterface {
 
         if(request.getTypeFacture()==TypeFacture.PRO_FORMA){
             // Chercher si une facture de ce type existe déjà
-            Optional<Facture> factureExistante = factureRepository
+            factureRepository
                     .findByReservation_IdReservationAndTypeFacture(request.getIdReservation(), TypeFacture.DEVIS)
                     .stream()
-                    .findFirst();
-            if(factureExistante.isPresent()){
-                factureExistante.get().setStatutFacture(StatutFacture.ANNULEE);
-                factureRepository.save(factureExistante.get());
-            }
+                    .filter(f -> f.getStatutFacture() != StatutFacture.ANNULEE && f.getStatutFacture() != StatutFacture.PAYEE)
+                    .forEach(f -> {
+                        f.setStatutFacture(StatutFacture.REMPLACEE);
+                        factureRepository.save(f);
+                    });
 
         } else if (request.getTypeFacture()==TypeFacture.FINALE) {
             // Chercher si une facture de ce type existe déjà
-            List<Facture> factureExistante = factureRepository
-                    .findByReservation_IdReservationAndTypeFacture(request.getIdReservation(), TypeFacture.DEVIS);
-            List<Facture> factureExistanteProForma = factureRepository
-                    .findByReservation_IdReservationAndTypeFacture(request.getIdReservation(), TypeFacture.PRO_FORMA);
-            factureExistante.addAll(factureExistanteProForma);
-            if(!factureExistante.isEmpty()){
-                for (Facture facture : factureExistante){
-                    facture.setStatutFacture(StatutFacture.ANNULEE);
-                    factureRepository.save(facture);
+            List<Facture> facturesPrecedentes = new ArrayList<>();
+            facturesPrecedentes.addAll(
+                    factureRepository.findByReservation_IdReservationAndTypeFacture(request.getIdReservation(), TypeFacture.DEVIS)
+            );
+            facturesPrecedentes.addAll(
+                    factureRepository.findByReservation_IdReservationAndTypeFacture(request.getIdReservation(), TypeFacture.PRO_FORMA)
+            );
+            for (Facture f : facturesPrecedentes) {
+                if (f.getStatutFacture() != StatutFacture.ANNULEE && f.getStatutFacture() != StatutFacture.PAYEE) {
+                    f.setStatutFacture(StatutFacture.REMPLACEE);
+                    factureRepository.save(f);
                 }
             }
         }
@@ -249,6 +253,10 @@ public class FactureServiceImpl implements FactureServiceInterface {
             throw new CustomException("Impossible de modifier une facture annulée");
         }
 
+        if (facture.getStatutFacture() == StatutFacture.REMPLACEE) {
+            throw new CustomException("Impossible de modifier une facture remplacée (document archivé)");
+        }
+
         // Vérifier que c'est un DEVIS ou PRO_FORMA
         if (facture.getTypeFacture() == TypeFacture.FINALE &&
                 facture.getReservation().getStatutLivraisonRes() == StatutLivraison.LIVREE) {
@@ -279,7 +287,7 @@ public class FactureServiceImpl implements FactureServiceInterface {
 
     private Facture creerFacture(Reservation reservation, TypeFacture typeFacture, String username) {
         String numeroFacture = codeGeneratorService.genererNumeroFacture(typeFacture);
-        StatutFacture statut = determinerStatutInitial(typeFacture);
+        StatutFacture statut = determinerStatutInitial(typeFacture, reservation);
         LocalDate dateEcheance = typeFacture == TypeFacture.FINALE
                 ? LocalDate.now().plusDays(30)
                 : null;
@@ -291,11 +299,12 @@ public class FactureServiceImpl implements FactureServiceInterface {
         facture.setStatutFacture(statut);
         facture.setDateCreation(LocalDateTime.now());
         facture.setDateEcheance(dateEcheance);
+        facture.setGenerePar(username);
 
-        // le même calcul unique lors d'une régénération
         mettreAJourMontantsFacture(facture, reservation);
 
-        log.info("Calculs facture : Remise={}DT, HT={}DT, TVA={}DT, TTC={}DT",
+        log.info("Calculs facture : Statut={}, Remise={}DT, HT={}DT, TVA={}DT, TTC={}DT",
+                facture.getStatutFacture(),
                 facture.getMontantRemise(),
                 facture.getMontantHT(),
                 facture.getMontantTVA(),
@@ -304,10 +313,16 @@ public class FactureServiceImpl implements FactureServiceInterface {
         return facture;
     }
 
-    private StatutFacture determinerStatutInitial(TypeFacture typeFacture) {
+    private StatutFacture determinerStatutInitial(TypeFacture typeFacture, Reservation reservation) {
         return switch (typeFacture) {
             case PRO_FORMA -> StatutFacture.EN_ATTENTE_LIVRAISON;
-            case FINALE -> StatutFacture.A_REGLER;
+            case FINALE -> {
+                double total = reservation.getMontantTotal() != null ? reservation.getMontantTotal() : 0.0;
+                double paye = reservation.getMontantPaye() != null ? reservation.getMontantPaye() : 0.0;
+                boolean dejaSoldee = reservation.getStatutPaiement() == StatutPaiementRes.TOTALEMENT_PAYE
+                        || (total > 0 && paye >= total - 0.01);
+                yield  dejaSoldee ? StatutFacture.PAYEE : StatutFacture.A_REGLER;
+            }
             default -> StatutFacture.EN_ATTENTE_VALIDATION_CLIENT;
         };
     }
@@ -396,20 +411,92 @@ public class FactureServiceImpl implements FactureServiceInterface {
             if (factureDevis.isPresent()) {
                 Facture facture = factureDevis.get();
                 facture = mettreAJourMontantsFacture(facture, reservation);
-
                 String cheminPDF = pdfGeneratorService.genererPdfFacture(facture);
                 facture.setCheminPDF(cheminPDF);
-
                 factureRepository.save(facture);
-
+                notifierMiseAJourFacture("FACTURE_MISE_A_JOUR", idReservation, "Devis " + facture.getNumeroFacture() + " mis à jour");
                 log.info(" Facture DEVIS {} mise à jour avec succès",
                         facture.getNumeroFacture());
-            } else {
-                log.info(" Aucune facture DEVIS à mettre à jour");
             }
         } catch (Exception e) {
             log.error(" Erreur lors de la mise à jour de la facture DEVIS : {}",
                     e.getMessage(), e);
+        }
+    }
+
+    @Override
+    public void annulerFacturesReservation(Long idReservation) {
+        List<Facture> factures = factureRepository.findByReservation_IdReservation(idReservation);
+        boolean auMoinsUneAnnulee = false;
+
+        for (Facture facture : factures) {
+            if (facture.getStatutFacture() != StatutFacture.PAYEE
+                    && facture.getStatutFacture() != StatutFacture.ANNULEE
+                    && facture.getStatutFacture() != StatutFacture.REMPLACEE) {
+                facture.setStatutFacture(StatutFacture.ANNULEE);
+                factureRepository.save(facture);
+                auMoinsUneAnnulee = true;
+                log.info("Facture {} ({}) passée au statut ANNULEE", facture.getNumeroFacture(), facture.getTypeFacture());
+            }
+        }
+
+        if (auMoinsUneAnnulee) {
+            notifierMiseAJourFacture("FACTURE_ANNULEE", idReservation, null);
+        }
+    }
+
+    @Override
+    public void rafraichirPdfApresPaiement(Long idReservation) {
+        try {
+            Reservation reservation = reservationRepository.findById(idReservation)
+                    .orElseThrow(() -> new CustomException("Réservation introuvable"));
+
+            List<Facture> facturesActives = factureRepository.findByReservation_IdReservation(idReservation)
+                    .stream()
+                    .filter(f -> f.getTypeFacture() == TypeFacture.FINALE || f.getTypeFacture() == TypeFacture.PRO_FORMA)
+                    .filter(f -> f.getStatutFacture() != StatutFacture.ANNULEE && f.getStatutFacture() != StatutFacture.REMPLACEE)
+                    .toList();
+
+            double total = reservation.getMontantTotal() != null ? reservation.getMontantTotal() : 0.0;
+            double paye = reservation.getMontantPaye() != null ? reservation.getMontantPaye() : 0.0;
+            boolean soldee = reservation.getStatutPaiement() == StatutPaiementRes.TOTALEMENT_PAYE
+                    || (total > 0 && paye >= total - 0.01);
+
+            for (Facture facture : facturesActives) {
+                if (facture.getTypeFacture() == TypeFacture.FINALE) {
+                    facture.setStatutFacture(soldee ? StatutFacture.PAYEE : StatutFacture.A_REGLER);
+                }
+                String cheminPDF = pdfGeneratorService.genererPdfFacture(facture);
+                facture.setCheminPDF(cheminPDF);
+                factureRepository.save(facture);
+                log.info("PDF de la facture {} rafraîchi après paiement (payé: {} DT)", facture.getNumeroFacture(), paye);
+            }
+
+            if (!facturesActives.isEmpty()) {
+                notifierMiseAJourFacture("FACTURE_MISE_A_JOUR", idReservation, "Facture mise à jour suite au paiement");
+            }
+        } catch (Exception e) {
+            log.error("Erreur lors du rafraîchissement du PDF après paiement pour réservation {} : {}", idReservation, e.getMessage(), e);
+        }
+    }
+
+    @Override
+    public void marquerProFormaLivree(Long idReservation) {
+        List<Facture> proFormas = factureRepository
+                .findByReservation_IdReservationAndTypeFacture(idReservation, TypeFacture.PRO_FORMA);
+
+        boolean modifiee = false;
+        for (Facture facture : proFormas) {
+            if (facture.getStatutFacture() == StatutFacture.EN_ATTENTE_LIVRAISON) {
+                facture.setStatutFacture(StatutFacture.LIVREE);
+                factureRepository.save(facture);
+                modifiee = true;
+                log.info("Facture PRO_FORMA {} passée au statut LIVREE", facture.getNumeroFacture());
+            }
+        }
+
+        if (modifiee) {
+            notifierMiseAJourFacture("FACTURE_STATUT_MODIFIE", idReservation, null);
         }
     }
 

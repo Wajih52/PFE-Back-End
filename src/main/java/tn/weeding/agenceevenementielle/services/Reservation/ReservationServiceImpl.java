@@ -637,9 +637,6 @@ public class ReservationServiceImpl implements ReservationServiceInterface {
         Reservation reservation = reservationRepo.findById(validationDto.getIdReservation())
                 .orElseThrow(() -> new CustomException("Réservation introuvable"));
 
-//        if(!reservation.isValidationAutomatique()){
-//            throw new CustomException("Veuillez patienter la validation Administration");
-//        }
 
         // Client refuse le devis
         if (!validationDto.getAccepter()) {
@@ -647,6 +644,7 @@ public class ReservationServiceImpl implements ReservationServiceInterface {
             reservation.setStatutReservation(StatutReservation.ANNULE);
             reservation.setCommentaireClient(validationDto.getCommentaireClient());
             reservationRepo.save(reservation);
+            factureService.annulerFacturesReservation(reservation.getIdReservation());
 
             //  NOTIFICATION ADMINS/MANAGERS - DEVIS REFUSÉ
             notificationService.creerNotificationPourStaff(
@@ -699,6 +697,7 @@ public class ReservationServiceImpl implements ReservationServiceInterface {
                             " Veuillez créer un nouveau devis."
             );
             reservationRepo.save(reservation);
+            factureService.annulerFacturesReservation(reservation.getIdReservation());
 
             throw new CustomException(
                     "Impossible de valider le devis car certains produits ne sont plus disponibles. " +
@@ -830,6 +829,7 @@ public class ReservationServiceImpl implements ReservationServiceInterface {
             log.info(" Libération du stock pour réservation CONFIRMÉE");
            Reservation reservationlibere = libererStockReservation(reservation);
             reservationlibere.setStatutReservation(StatutReservation.ANNULE);
+            factureService.annulerFacturesReservation(reservation.getIdReservation());
             reservationlibere.setCommentaireClient(motif);
             reservationlibere.setStockReserve(false);
             reservationRepo.save(reservationlibere);
@@ -838,6 +838,7 @@ public class ReservationServiceImpl implements ReservationServiceInterface {
             // Simple annulation, pas de stock à libérer
             log.info("Annulation devis EN_ATTENTE (pas de stock réservé)");
             reservation.setStatutReservation(StatutReservation.ANNULE);
+            factureService.annulerFacturesReservation(reservation.getIdReservation());
             reservation.setCommentaireClient(motif);
             reservationRepo.save(reservation);
             log.info("Devis annulé (aucune libération de stock nécessaire)");
@@ -915,6 +916,7 @@ public class ReservationServiceImpl implements ReservationServiceInterface {
             log.info("Libération du stock pour réservation CONFIRMÉE : Par {}",username);
             Reservation reservationlibere = libererStockReservation(reservation);
             reservationlibere.setStatutReservation(StatutReservation.ANNULE);
+            factureService.annulerFacturesReservation(reservation.getIdReservation());
             reservationlibere.setCommentaireAdmin(motif);
             reservationlibere.setStockReserve(false);
             reservationRepo.save(reservationlibere);
@@ -923,6 +925,7 @@ public class ReservationServiceImpl implements ReservationServiceInterface {
             // Simple annulation, pas de stock à libérer
             log.info("Annulation devis EN_ATTENTE (pas de stock réservé) :  Par {}",username);
             reservation.setStatutReservation(StatutReservation.ANNULE);
+            factureService.annulerFacturesReservation(reservation.getIdReservation());
             reservation.setCommentaireAdmin(motif);
             reservationRepo.save(reservation);
             log.info("Devis annulé (aucune libération de stock nécessaire) :  Par {}",username);

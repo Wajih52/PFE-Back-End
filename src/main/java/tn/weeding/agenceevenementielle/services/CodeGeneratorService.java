@@ -142,15 +142,10 @@ public class CodeGeneratorService {
 
         LocalDate now = LocalDate.now();
         String datePart = now.format(DateTimeFormatter.ofPattern("yyyy-MM"));
+        String prefixComplet = prefixe + "-" + datePart + "-";
 
-        // Chercher le dernier numéro du mois
-        String pattern = prefixe + "-" + datePart + "-%";
-        long count = factureRepository.findAll().stream()
-                .filter(f -> f.getNumeroFacture() != null && f.getNumeroFacture().startsWith(prefixe + "-" + datePart))
-                .count();
-
-        int numero = (int) count + 1;
-        String numeroFacture = String.format("%s-%s-%04d", prefixe, datePart, numero);
+        long count = factureRepository.countByNumeroFactureStartingWith(prefixComplet);
+        String numeroFacture = String.format("%s%04d", prefixComplet, count + 1);
 
         log.info("Numéro de facture généré : {}", numeroFacture);
         return numeroFacture;

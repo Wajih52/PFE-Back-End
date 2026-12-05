@@ -25,4 +25,6 @@ public interface FactureRepository extends JpaRepository<Facture, Long> {
     List<Facture> findByReservation_Utilisateur_IdUtilisateur(Long idClient);
 
     boolean existsByReservation_IdReservationAndTypeFacture(Long idReservation, TypeFacture typeFacture);
+
+    Long countByNumeroFactureStartingWith(String prefix);
 }

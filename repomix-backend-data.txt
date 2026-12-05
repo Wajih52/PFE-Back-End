@@ -1736,7 +1736,8 @@ public enum StatutFacture {
     EN_ATTENTE_LIVRAISON,
     A_REGLER,
     PAYEE,
-    ANNULEE
+    ANNULEE ,
+    REMPLACEE,
 }
 </file>
 
@@ -2169,6 +2170,7 @@ public interface FactureRepository extends JpaRepository<Facture, Long> {
     List<Facture> findByTypeFacture(TypeFacture typeFacture);
     List<Facture> findByReservation_Utilisateur_IdUtilisateur(Long idClient);
     boolean existsByReservation_IdReservationAndTypeFacture(Long idReservation, TypeFacture typeFacture);
+    Long countByNumeroFactureStartingWith(String prefix);
 }
 </file>
 

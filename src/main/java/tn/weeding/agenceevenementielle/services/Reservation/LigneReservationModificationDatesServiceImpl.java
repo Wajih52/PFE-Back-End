@@ -56,7 +56,7 @@ public class LigneReservationModificationDatesServiceImpl implements LigneReserv
         log.info("Modification d'une ligne - Réservation: {}, Ligne: {}", idReservation, idLigne);
 
 
-        // 1- Récupérer la réservation et la ligne
+        //  Récupérer la réservation et la ligne
         Reservation reservation = getReservationOrThrow(idReservation);
         LigneReservation ligne = getLigneReservationOrThrow(idLigne);
 
@@ -92,14 +92,14 @@ public class LigneReservationModificationDatesServiceImpl implements LigneReserv
         LocalDate ancienneDateDebut = ligne.getDateDebut();
         LocalDate ancienneDateFin = ligne.getDateFin();
 
-        // 2 -  Valider les nouvelles dates
+        //  Valider les nouvelles dates
         dateValidator.validerPeriodeReservation(
                 request.getNouvelleDateDebut(),
                 request.getNouvelleDateFin(),
                 "Modification ligne #" + idLigne
         );
 
-        // 3- Vérifier la disponibilité sur la nouvelle période
+        //  Vérifier la disponibilité sur la nouvelle période
         verifierDisponibilitePourLigne(
                 ligne,
                 request.getNouvelleDateDebut(),
@@ -107,7 +107,7 @@ public class LigneReservationModificationDatesServiceImpl implements LigneReserv
                 idReservation
         );
 
-        // 4- Mettre à jour les dates de la ligne
+        //  Mettre à jour les dates de la ligne
         ligne.setDateDebut(request.getNouvelleDateDebut());
         ligne.setDateFin(request.getNouvelleDateFin());
         ligneReservationRepo.save(ligne);
@@ -121,10 +121,7 @@ public class LigneReservationModificationDatesServiceImpl implements LigneReserv
 
         double ancienMontantTotal = reservation.getMontantTotal() != null ? reservation.getMontantTotal() : 0.0;
 
-        // 5- Recalculer les dates de la réservation
-        recalculerDatesReservation(reservation);
-
-        // 6- RECALCULER LE MONTANT TOTAL
+        //  RECALCULER LE MONTANT TOTAL
         boolean avaitRemise = aUneRemiseActive(reservation);
         recalculerDatesReservation(reservation);
         double nouveauMontantTotal = montantCalculService.recalculerEtMettreAJourMontantTotal(reservation);
@@ -133,7 +130,7 @@ public class LigneReservationModificationDatesServiceImpl implements LigneReserv
 
         reservationRepo.save(reservation);
 
-        // 7- Ajouter un commentaire d'historique
+        //  Ajouter un commentaire d'historique
         String infoRemise = remiseAnnulee ? " (Remise commerciale annulée suite à la baisse du montant)" : "";
         String commentaire = String.format(
                 "[%s] Modification ligne #%d (%s):%n Dates changées de %s→%s vers %s→%s.%n%s Motif: %s.%n Responsable: %s%n",
@@ -332,10 +329,7 @@ public class LigneReservationModificationDatesServiceImpl implements LigneReserv
             ));
         }
 
-        // 3- Recalculer les dates de la réservation
-        recalculerDatesReservation(reservation);
-
-        // 4-  RECALCULER LE MONTANT TOTAL
+        //   RECALCULER LE MONTANT TOTAL
         boolean avaitRemise = aUneRemiseActive(reservation);
         recalculerDatesReservation(reservation);
         double nouveauMontantTotal = montantCalculService.recalculerEtMettreAJourMontantTotal(reservation);
@@ -344,7 +338,7 @@ public class LigneReservationModificationDatesServiceImpl implements LigneReserv
 
         reservationRepo.save(reservation);
 
-        // 5- Ajouter un commentaire d'historique AVEC changement de montant
+        // Ajouter un commentaire d'historique AVEC changement de montant
         String infoRemise = remiseAnnulee ? " (Remise commerciale annulée suite à la baisse du montant)" : "";
         String commentaire = String.format(
                 "[%s] Modification de %d lignes spécifiques.%n Montant : %.2fDT → %.2fDT (différence: %+.2fDT).%s%n Motif: %s.%n",

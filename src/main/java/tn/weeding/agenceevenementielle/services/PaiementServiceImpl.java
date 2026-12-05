@@ -37,6 +37,7 @@ public class PaiementServiceImpl implements PaiementServiceInterface{
     private final UtilisateurRepository utilisateurRepository;
 
     private final RealtimeSyncService realtimeSyncService;
+    private final FactureServiceImpl factureServiceImpl;
 
 
     @Override
@@ -164,10 +165,11 @@ public class PaiementServiceImpl implements PaiementServiceInterface{
         paiement.setValidePar(username);
         paiement.setDateValidation(LocalDateTime.now());
 
-        Paiement savedPaiement = paiementRepository.save(paiement);
-
-        mettreAJourMontantPayeReservation(paiement.getReservation().getIdReservation());
-        verifierEtMettreAJourStatutReservation(paiement.getReservation().getIdReservation());
+        Paiement savedPaiement = paiementRepository.saveAndFlush(paiement);
+        Long idReservation = paiement.getReservation().getIdReservation();
+        mettreAJourMontantPayeReservation(idReservation);
+        verifierEtMettreAJourStatutReservation(idReservation);
+        factureServiceImpl.rafraichirPdfApresPaiement(idReservation);
 
         log.info("Paiement validé: {} - {} TND", paiement.getCodePaiement(), paiement.getMontantPaiement());
 
@@ -518,7 +520,11 @@ public class PaiementServiceImpl implements PaiementServiceInterface{
                         "Paiement supprimé par: " + username
         );
 
-        paiementRepository.save(paiement);
+        paiementRepository.saveAndFlush(paiement);
+        Long idReservation = paiement.getReservation().getIdReservation();
+        mettreAJourMontantPayeReservation(idReservation);
+        verifierEtMettreAJourStatutReservation(idReservation);
+        factureServiceImpl.rafraichirPdfApresPaiement(idReservation);
 
         log.info("Paiement supprimé (annulé): {}", paiement.getCodePaiement());
     }

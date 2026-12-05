@@ -6,6 +6,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import tn.weeding.agenceevenementielle.entities.*;
+import tn.weeding.agenceevenementielle.entities.enums.StatutFacture;
 
 import java.io.FileOutputStream;
 import java.io.IOException;
@@ -141,7 +142,10 @@ public class PdfGeneratorService {
         ajouterTotaux(document, reservation);
 
         // Conditions
-        ajouterConditions(document, facture, "Ce devis est valable 30 jours et ne constitue pas une réservation ferme.");
+        String mentionValidite = reservation.getDateExpirationDevis() != null
+                ? "Ce devis est valable jusqu'au " + reservation.getDateExpirationDevis().format(DateTimeFormatter.ofPattern("dd/MM/yyyy")) + " et ne constitue pas une réservation ferme."
+                : "Ce devis est valable 7 jours et ne constitue pas une réservation ferme.";
+        ajouterConditions(document, facture, mentionValidite);
     }
 
     /**
@@ -174,6 +178,9 @@ public class PdfGeneratorService {
 
         // Totaux CORRIGES
         ajouterTotaux(document, reservation);
+
+        //info paiements
+        ajouterInfosPaiement(document, reservation);
 
         // Conditions
         ajouterConditions(document, facture, "Cette facture pro-forma peut être modifiée avant la livraison.");
@@ -215,8 +222,10 @@ public class PdfGeneratorService {
         ajouterInfosPaiement(document, reservation);
 
         // Conditions
-        ajouterConditions(document, facture, "Facture définitive. Paiement à régler avant la date d'échéance.");
-    }
+        String mentionFinale = facture.getStatutFacture() == StatutFacture.PAYEE
+                ? "Facture définitive acquittée (entièrement réglée). Merci pour votre confiance."
+                : "Facture définitive. Paiement à régler avant la date d'échéance.";
+        ajouterConditions(document, facture, mentionFinale);}
 
     /**
      *  Ajouter l'en-tête avec logo à gauche et infos client à droite
@@ -393,13 +402,12 @@ public class PdfGeneratorService {
      * Ajoute les informations de paiement
      */
     private void ajouterInfosPaiement(Document document, Reservation reservation) throws DocumentException {
-        document.add(new Paragraph("INFORMATIONS DE PAIEMENT", HEADER_FONT));
-        document.add(new Paragraph("Montant payé : " +
-                String.format("%.2f DT", reservation.getMontantPaye() != null ? reservation.getMontantPaye() : 0.0),
-                NORMAL_FONT));
+        double montantPaye = reservation.getMontantPaye() != null ? reservation.getMontantPaye() : 0.0;
+        double montantTotal = reservation.getMontantTotal() != null ? reservation.getMontantTotal() : 0.0;
+        double restant = Math.max(0.0, montantTotal - montantPaye);
 
-        Double restant = reservation.getMontantTotal() -
-                (reservation.getMontantPaye() != null ? reservation.getMontantPaye() : 0.0);
+        document.add(new Paragraph("INFORMATIONS DE PAIEMENT", HEADER_FONT));
+        document.add(new Paragraph("Montant payé : " + String.format("%.2f DT", montantPaye), NORMAL_FONT));
         document.add(new Paragraph("Reste à payer : " + String.format("%.2f DT", restant), NORMAL_FONT));
         document.add(Chunk.NEWLINE);
     }

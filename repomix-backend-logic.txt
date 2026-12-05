@@ -3452,97 +3452,6 @@ public interface LigneReservationServiceInterface {
 }
 </file>
 
-<file path="src/main/java/tn/weeding/agenceevenementielle/services/Reservation/MontantReservationCalculService.java">
-package tn.weeding.agenceevenementielle.services.Reservation;
-import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
-import org.springframework.stereotype.Service;
-import tn.weeding.agenceevenementielle.entities.LigneReservation;
-import tn.weeding.agenceevenementielle.entities.Reservation;
-import java.time.LocalDate;
-import java.time.temporal.ChronoUnit;
-import java.util.Set;
-@Service
-@RequiredArgsConstructor
-@Slf4j
-public class MontantReservationCalculService {
-    public int calculerNombreDeJours(LocalDate dateDebut, LocalDate dateFin) {
-        if (dateDebut == null || dateFin == null) {
-            log.warn("Dates nulles pour le calcul de jours");
-            return 1;
-        }
-        long jours = ChronoUnit.DAYS.between(dateDebut, dateFin) + 1;
-        if (jours < 1) {
-            log.warn("Nombre de jours calculé < 1 : {} (dateDebut: {}, dateFin: {})",
-                    jours, dateDebut, dateFin);
-            return 1;
-        }
-        log.debug(" Nombre de jours calculé : {} ({} → {})", jours, dateDebut, dateFin);
-        return (int) jours;
-    }
-    public double calculerSousTotalLigne(LigneReservation ligne) {
-        if (ligne == null) {
-            log.warn("Ligne null pour le calcul du sous-total");
-            return 0.0;
-        }
-        int nombreDeJours = calculerNombreDeJours(ligne.getDateDebut(), ligne.getDateFin());
-        double sousTotal = ligne.getQuantite() * ligne.getPrixUnitaire() * nombreDeJours;
-        log.debug("Sous-total ligne {} ({}): {} unités × {}DT × {} jours = {}DT",
-                ligne.getIdLigneReservation(),
-                ligne.getProduit() != null ? ligne.getProduit().getNomProduit() : "N/A",
-                ligne.getQuantite(),
-                ligne.getPrixUnitaire(),
-                nombreDeJours,
-                sousTotal);
-        return sousTotal;
-    }
-    public double recalculerMontantTotal(Reservation reservation) {
-        if (reservation == null) {
-            log.warn("Réservation null pour le recalcul du montant");
-            return 0.0;
-        }
-        Set<LigneReservation> lignes = reservation.getLigneReservations();
-        if (lignes == null || lignes.isEmpty()) {
-            log.warn("Aucune ligne pour la réservation {}",
-                    reservation.getReferenceReservation());
-            return 0.0;
-        }
-        double montantTotal = lignes.stream()
-                .mapToDouble(this::calculerSousTotalLigne)
-                .sum();
-        log.info("Montant total recalculé pour réservation {}: {}DT ({} lignes)",
-                reservation.getReferenceReservation(),
-                montantTotal,
-                lignes.size());
-        return montantTotal;
-    }
-    public double recalculerEtMettreAJourMontantTotal(Reservation reservation) {
-        double ancienMontant = reservation.getMontantTotal() != null ?
-                reservation.getMontantTotal() : 0.0;
-        double nouveauMontant = recalculerMontantTotal(reservation);
-        if(nouveauMontant > ancienMontant ) {
-            if (reservation.getRemisePourcentage() != null && reservation.getRemisePourcentage() > 0) {
-                double remise = nouveauMontant * (reservation.getRemisePourcentage() / 100.0);
-                nouveauMontant -= remise;
-            }
-            if (reservation.getRemiseMontant() != null && reservation.getRemiseMontant() > 0) {
-                nouveauMontant -= reservation.getRemiseMontant();
-            }
-            reservation.setMontantTotal(nouveauMontant);
-        }else {
-            reservation.setMontantTotal(nouveauMontant);
-        }
-        if (Math.abs(ancienMontant - nouveauMontant) > 0.01) {
-            log.info("Montant total modifié : {}DT → {}DT (différence: {}DT)",
-                    ancienMontant,
-                    nouveauMontant,
-                    nouveauMontant - ancienMontant);
-        }
-        return nouveauMontant;
-    }
-}
-</file>
-
 <file path="src/main/java/tn/weeding/agenceevenementielle/services/AvisServiceInterface.java">
 package tn.weeding.agenceevenementielle.services;
 import tn.weeding.agenceevenementielle.dto.avis.*;
@@ -5339,417 +5248,112 @@ public class UtilisateurRoleController {
     }
 </file>
 
-<file path="src/main/java/tn/weeding/agenceevenementielle/services/Reservation/LigneReservationModificationDatesServiceImpl.java">
+<file path="src/main/java/tn/weeding/agenceevenementielle/services/Reservation/MontantReservationCalculService.java">
 package tn.weeding.agenceevenementielle.services.Reservation;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
-import tn.weeding.agenceevenementielle.dto.modifDateReservation.DecalerToutesLignesRequestDto;
-import tn.weeding.agenceevenementielle.dto.modifDateReservation.ModificationDatesResponseDto;
-import tn.weeding.agenceevenementielle.dto.modifDateReservation.ModifierPlusieurLignesRequestDto;
-import tn.weeding.agenceevenementielle.dto.modifDateReservation.ModifierUneLigneRequestDto;
-import tn.weeding.agenceevenementielle.dto.reservation.ReservationResponseDto;
-import tn.weeding.agenceevenementielle.entities.*;
-import tn.weeding.agenceevenementielle.entities.enums.TypeProduit;
-import tn.weeding.agenceevenementielle.exceptions.CustomException;
-import tn.weeding.agenceevenementielle.exceptions.ReservationException;
-import tn.weeding.agenceevenementielle.repository.*;
+import tn.weeding.agenceevenementielle.entities.LigneReservation;
+import tn.weeding.agenceevenementielle.entities.Reservation;
 import java.time.LocalDate;
-import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
-import java.util.ArrayList;
-import java.util.Comparator;
-import java.util.List;
+import java.util.Set;
 @Service
 @RequiredArgsConstructor
 @Slf4j
-@Transactional
-public class LigneReservationModificationDatesServiceImpl implements LigneReservationModificationDatesService {
-    private final LigneReservationRepository ligneReservationRepo;
-    private final ReservationRepository reservationRepo;
-    private final DateReservationValidator dateValidator;
-    private final ReservationServiceInterface reservationService;
-    private final ProduitRepository produitRepo;
-    private final MontantReservationCalculService montantCalculService;
-    private final UtilisateurRepository utilisateurRepo;
-    private final UtilisateurRoleRepository utilisateurRoleRepo;
-    @Override
-    public ModificationDatesResponseDto modifierUneLigne(
-            Long idReservation,
-            Long idLigne,
-            ModifierUneLigneRequestDto request,
-            String username) {
-        log.info("Modification d'une ligne - Réservation: {}, Ligne: {}", idReservation, idLigne);
-        Reservation reservation = getReservationOrThrow(idReservation);
-        LigneReservation ligne = getLigneReservationOrThrow(idLigne);
-        if (username != null) {
-            Utilisateur currentUser = utilisateurRepo.findByPseudo(username)
-                    .orElseThrow(() -> new CustomException("Utilisateur non trouvé"));
-            List<UtilisateurRole> utilisateurRoles =
-                    utilisateurRoleRepo.findByUtilisateurIdUtilisateur(currentUser.getIdUtilisateur());
-            boolean isAdmin = utilisateurRoles.stream()
-                    .anyMatch(ur -> {
-                        String roleName = ur.getRole().getNom();
-                        return "ADMIN".equals(roleName) || "MANAGER".equals(roleName);
-                    });
-            if (!isAdmin && !username.equals(reservation.getUtilisateur().getPseudo())) {
-                throw new CustomException("Vous ne pouvez modifier que vos propres réservations");
-            }
+public class MontantReservationCalculService {
+    public int calculerNombreDeJours(LocalDate dateDebut, LocalDate dateFin) {
+        if (dateDebut == null || dateFin == null) {
+            log.warn("Dates nulles pour le calcul de jours");
+            return 1;
         }
-        if (!ligne.getReservation().getIdReservation().equals(idReservation)) {
-            throw new CustomException("La ligne " + idLigne + " n'appartient pas à la réservation " + idReservation);
+        long jours = ChronoUnit.DAYS.between(dateDebut, dateFin) + 1;
+        if (jours < 1) {
+            log.warn("Nombre de jours calculé < 1 : {} (dateDebut: {}, dateFin: {})",
+                    jours, dateDebut, dateFin);
+            return 1;
         }
-        LocalDate ancienneDateDebut = ligne.getDateDebut();
-        LocalDate ancienneDateFin = ligne.getDateFin();
-        dateValidator.validerPeriodeReservation(
-                request.getNouvelleDateDebut(),
-                request.getNouvelleDateFin(),
-                "Modification ligne #" + idLigne
-        );
-        verifierDisponibilitePourLigne(
-                ligne,
-                request.getNouvelleDateDebut(),
-                request.getNouvelleDateFin(),
-                idReservation
-        );
-        ligne.setDateDebut(request.getNouvelleDateDebut());
-        ligne.setDateFin(request.getNouvelleDateFin());
-        ligneReservationRepo.save(ligne);
-        log.info(" Dates de la ligne {} mises à jour: {} -> {}",
-                idLigne, ancienneDateDebut, request.getNouvelleDateDebut());
-        LocalDate ancienneDateDebutRes = reservation.getDateDebut();
-        LocalDate ancienneDateFinRes = reservation.getDateFin();
-        double ancienMontantTotal = reservation.getMontantTotal() != null ? reservation.getMontantTotal() : 0.0;
-        recalculerDatesReservation(reservation);
-        double nouveauMontantTotal = montantCalculService.recalculerEtMettreAJourMontantTotal(reservation);
-        reservationRepo.save(reservation);
-        String commentaire = String.format(
-                "[%s] Modification ligne #%d (%s):%n Dates changées de %s→%s vers %s→%s.%n Motif: %s.%n Responsable: %s%n",
-                LocalDateTime.now(),
-                idLigne,
-                ligne.getProduit().getNomProduit(),
-                ancienneDateDebut,
-                ancienneDateFin,
-                request.getNouvelleDateDebut(),
-                request.getNouvelleDateFin(),
-                request.getMotif() != null ? request.getMotif() : "Non spécifié",
-                username
-        );
-        ajouterCommentaireHistorique(reservation, commentaire);
-        return construireReponse(
-                reservation,
-                ancienneDateDebutRes,
-                ancienneDateFinRes,
-                List.of(construireDetailLigneModifiee(
-                        ligne,
-                        ancienneDateDebut,
-                        ancienneDateFin,
-                        request.getNouvelleDateDebut(),
-                        request.getNouvelleDateFin()
-                )),
-                String.format("Ligne #%d modifiée avec succès.%n Montant : %.2fDT → %.2fDT%n",
-                        idLigne, ancienMontantTotal, nouveauMontantTotal),
-                ancienMontantTotal,
-                nouveauMontantTotal
-        );
+        log.debug(" Nombre de jours calculé : {} ({} → {})", jours, dateDebut, dateFin);
+        return (int) jours;
     }
-    @Override
-    public ModificationDatesResponseDto decalerToutesLesLignes(
-            Long idReservation,
-            DecalerToutesLignesRequestDto request,
-            String username) {
-        log.info(" Décalage de toutes les lignes - Réservation: {}, Décalage: {} jours",
-                idReservation, request.getNombreJours());
-        Reservation reservation = getReservationOrThrow(idReservation);
-        List<LigneReservation> lignes = new ArrayList<>(reservation.getLigneReservations());
-        if (lignes.isEmpty()) {
-            throw new CustomException("Aucune ligne trouvée pour la réservation " + idReservation);
+    public double calculerSousTotalLigne(LigneReservation ligne) {
+        if (ligne == null) {
+            log.warn("Ligne null pour le calcul du sous-total");
+            return 0.0;
         }
-        LocalDate ancienneDateDebutRes = reservation.getDateDebut();
-        LocalDate ancienneDateFinRes = reservation.getDateFin();
-        double montantTotal = reservation.getMontantTotal() != null ? reservation.getMontantTotal() : 0.0;
-        List<ModificationDatesResponseDto.DetailLigneModifiee> detailsLignes = new ArrayList<>();
-        for (LigneReservation ligne : lignes) {
-            LocalDate ancienneDateDebut = ligne.getDateDebut();
-            LocalDate ancienneDateFin = ligne.getDateFin();
-            LocalDate nouvelleDateDebut;
-            LocalDate nouvelleDateFin;
-            if(request.getNombreJours()<0){
-                 nouvelleDateDebut = ancienneDateDebut.minusDays(Math.abs(request.getNombreJours()));
-                 nouvelleDateFin = ancienneDateFin.minusDays(Math.abs(request.getNombreJours()));
-            }else {
-                 nouvelleDateDebut = ancienneDateDebut.plusDays(request.getNombreJours());
-                 nouvelleDateFin = ancienneDateFin.plusDays(request.getNombreJours());
-            }
-            dateValidator.validerPeriodeReservation(
-                    nouvelleDateDebut,
-                    nouvelleDateFin,
-                    "Décalage ligne #" + ligne.getIdLigneReservation()
-            );
-            verifierDisponibilitePourLigne(ligne, nouvelleDateDebut, nouvelleDateFin, idReservation);
-            ligne.setDateDebut(nouvelleDateDebut);
-            ligne.setDateFin(nouvelleDateFin);
-            ligneReservationRepo.save(ligne);
-            log.info(" Ligne {} décalée: {} -> {}",
-                    ligne.getIdLigneReservation(), ancienneDateDebut, nouvelleDateDebut);
-            detailsLignes.add(construireDetailLigneModifiee(
-                    ligne, ancienneDateDebut, ancienneDateFin, nouvelleDateDebut, nouvelleDateFin
-            ));
+        int nombreDeJours = calculerNombreDeJours(ligne.getDateDebut(), ligne.getDateFin());
+        double sousTotal = ligne.getQuantite() * ligne.getPrixUnitaire() * nombreDeJours;
+        log.debug("Sous-total ligne {} ({}): {} unités × {}DT × {} jours = {}DT",
+                ligne.getIdLigneReservation(),
+                ligne.getProduit() != null ? ligne.getProduit().getNomProduit() : "N/A",
+                ligne.getQuantite(),
+                ligne.getPrixUnitaire(),
+                nombreDeJours,
+                sousTotal);
+        return sousTotal;
+    }
+    public double recalculerMontantTotal(Reservation reservation) {
+        if (reservation == null) {
+            log.warn("Réservation null pour le recalcul du montant");
+            return 0.0;
         }
-        recalculerDatesReservation(reservation);
-        log.info(" Décalage uniquement : montant total inchangé = {}DT", montantTotal);
-        String commentaire = String.format(
-                "[%s] Décalage global de %+d jours pour toutes les lignes (%d produits).%n " +
-                        "Montant inchangé: %.2fDT.%n Motif: %s.%n responsable : %s%n",
-                LocalDateTime.now(),
-                request.getNombreJours(),
-                lignes.size(),
+        Set<LigneReservation> lignes = reservation.getLigneReservations();
+        if (lignes == null || lignes.isEmpty()) {
+            log.warn("Aucune ligne pour la réservation {}",
+                    reservation.getReferenceReservation());
+            return 0.0;
+        }
+        double montantTotal = lignes.stream()
+                .mapToDouble(this::calculerSousTotalLigne)
+                .sum();
+        log.info("Montant total recalculé pour réservation {}: {}DT ({} lignes)",
+                reservation.getReferenceReservation(),
                 montantTotal,
-                request.getMotif(),
-                username
-        );
-        ajouterCommentaireHistorique(reservation, commentaire);
-        return construireReponse(
-                reservation,
-                ancienneDateDebutRes,
-                ancienneDateFinRes,
-                detailsLignes,
-                String.format("Toutes les lignes (%d) décalées de %+d jours.%n Montant inchangé: %.2fDT.%n",
-                        lignes.size(), request.getNombreJours(), montantTotal),
-                montantTotal,
-                montantTotal
-        );
+                lignes.size());
+        return montantTotal;
     }
-    @Override
-    public ModificationDatesResponseDto modifierPlusieurLignes(
-            Long idReservation,
-            ModifierPlusieurLignesRequestDto request,
-            String username) {
-        log.info(" Modification de plusieurs lignes - Réservation: {}, Nombre: {}",
-                idReservation, request.getModifications().size());
-        Reservation reservation = getReservationOrThrow(idReservation);
-        LocalDate ancienneDateDebutRes = reservation.getDateDebut();
-        LocalDate ancienneDateFinRes = reservation.getDateFin();
-        double ancienMontantTotal = reservation.getMontantTotal() != null ? reservation.getMontantTotal() : 0.0;
-        List<ModificationDatesResponseDto.DetailLigneModifiee> detailsLignes = new ArrayList<>();
-        for (ModifierPlusieurLignesRequestDto.ModificationLigneDto modif : request.getModifications()) {
-            LigneReservation ligne = getLigneReservationOrThrow(modif.getIdLigne());
-            if (!ligne.getReservation().getIdReservation().equals(idReservation)) {
-                throw new CustomException("La ligne " + modif.getIdLigne() +
-                        " n'appartient pas à la réservation " + idReservation);
+    public double recalculerEtMettreAJourMontantTotal(Reservation reservation) {
+        double ancienMontantNet = reservation.getMontantTotal() != null
+                ? reservation.getMontantTotal() : 0.0;
+        double ancienMontantBrut = reservation.getMontantOriginal() != null
+                ? reservation.getMontantOriginal() : ancienMontantNet;
+        double nouveauMontantBrut = recalculerMontantTotal(reservation);
+        boolean aRemisePourcentage = reservation.getRemisePourcentage() != null
+                && reservation.getRemisePourcentage() > 0;
+        boolean aRemiseMontant = reservation.getRemiseMontant() != null
+                && reservation.getRemiseMontant() > 0;
+        boolean aUneRemise = aRemisePourcentage || aRemiseMontant;
+        boolean montantBrutADiminue = nouveauMontantBrut < (ancienMontantBrut - 0.01);
+        double nouveauMontantNet = nouveauMontantBrut;
+        if (montantBrutADiminue && aUneRemise) {
+            log.warn("Réservation {} : montant brut diminué ({}DT → {}DT). Annulation automatique de la remise (fixe: {}DT, %: {}%).",
+                    reservation.getReferenceReservation(),
+                    ancienMontantBrut,
+                    nouveauMontantBrut,
+                    reservation.getRemiseMontant(),
+                    reservation.getRemisePourcentage());
+            reservation.setRemiseMontant(0.0);
+            reservation.setRemisePourcentage(0.0);
+            nouveauMontantNet = nouveauMontantBrut;
+        } else if (aUneRemise) {
+            if (aRemisePourcentage) {
+                double remise = nouveauMontantBrut * (reservation.getRemisePourcentage() / 100.0);
+                nouveauMontantNet = nouveauMontantBrut - remise;
+            } else if (aRemiseMontant) {
+                nouveauMontantNet = nouveauMontantBrut - reservation.getRemiseMontant();
             }
-            LocalDate ancienneDateDebut = ligne.getDateDebut();
-            LocalDate ancienneDateFin = ligne.getDateFin();
-            dateValidator.validerPeriodeReservation(
-                    modif.getNouvelleDateDebut(),
-                    modif.getNouvelleDateFin(),
-                    "Modification ligne #" + modif.getIdLigne()
-            );
-            verifierDisponibilitePourLigne(
-                    ligne,
-                    modif.getNouvelleDateDebut(),
-                    modif.getNouvelleDateFin(),
-                    idReservation
-            );
-            ligne.setDateDebut(modif.getNouvelleDateDebut());
-            ligne.setDateFin(modif.getNouvelleDateFin());
-            ligneReservationRepo.save(ligne);
-            log.info(" Ligne {} modifiée: {} -> {}",
-                    modif.getIdLigne(), ancienneDateDebut, modif.getNouvelleDateDebut());
-            detailsLignes.add(construireDetailLigneModifiee(
-                    ligne, ancienneDateDebut, ancienneDateFin,
-                    modif.getNouvelleDateDebut(), modif.getNouvelleDateFin()
-            ));
+            nouveauMontantNet = Math.max(0.0, nouveauMontantNet);
         }
-        recalculerDatesReservation(reservation);
-        double nouveauMontantTotal = montantCalculService.recalculerEtMettreAJourMontantTotal(reservation);
-        reservationRepo.save(reservation);
-        String commentaire = String.format(
-                "[%s] Modification de %d lignes spécifiques.%n Montant : %.2fDT → %.2fDT (différence: %+.2fDT).%n Motif: %s.%n",
-                LocalDateTime.now(),
-                request.getModifications().size(),
-                ancienMontantTotal,
-                nouveauMontantTotal,
-                nouveauMontantTotal - ancienMontantTotal,
-                request.getMotif() != null ? request.getMotif() : "Non spécifié"
-        );
-        ajouterCommentaireHistorique(reservation, commentaire);
-        return construireReponse(
-                reservation,
-                ancienneDateDebutRes,
-                ancienneDateFinRes,
-                detailsLignes,
-                String.format("%d lignes modifiées.%n Montant : %.2fDT → %.2fDT%n",
-                        request.getModifications().size(), ancienMontantTotal, nouveauMontantTotal),
-                ancienMontantTotal,
-                nouveauMontantTotal
-        );
-    }
-    private void recalculerDatesReservation(Reservation reservation) {
-        List<LigneReservation> lignes = new ArrayList<>(reservation.getLigneReservations());
-        if (lignes.isEmpty()) {
-            log.warn("Aucune ligne trouvée pour recalculer les dates");
-            return;
+        reservation.setMontantOriginal(nouveauMontantBrut);
+        reservation.setMontantTotal(nouveauMontantNet);
+        if (Math.abs(ancienMontantNet - nouveauMontantNet) > 0.01) {
+            log.info("Montant total modifié : {}DT → {}DT (brut: {}DT, différence net: {}DT)",
+                    ancienMontantNet,
+                    nouveauMontantNet,
+                    nouveauMontantBrut,
+                    nouveauMontantNet - ancienMontantNet);
         }
-        LocalDate minDebut = lignes.stream()
-                .map(LigneReservation::getDateDebut)
-                .min(Comparator.naturalOrder())
-                .orElseThrow(() -> new CustomException("Impossible de calculer la date de début"));
-        LocalDate maxFin = lignes.stream()
-                .map(LigneReservation::getDateFin)
-                .max(Comparator.naturalOrder())
-                .orElseThrow(() -> new CustomException("Impossible de calculer la date de fin"));
-        log.info(" Recalcul des dates de réservation: {} -> {}", minDebut, maxFin);
-        reservation.setDateDebut(minDebut);
-        reservation.setDateFin(maxFin);
-        reservationRepo.save(reservation);
-        log.info(" Dates de réservation recalculées: {} au {}", minDebut, maxFin);
-    }
-    private void verifierDisponibilitePourLigne(
-            LigneReservation ligne,
-            LocalDate nouvelleDateDebut,
-            LocalDate nouvelleDateFin,
-            Long reservationExclue) {
-        Produit produit = ligne.getProduit();
-        log.debug(" Vérification disponibilité - Produit: {} ({}), Période: {} -> {}",
-                produit.getNomProduit(), produit.getTypeProduit(), nouvelleDateDebut, nouvelleDateFin);
-        if (produit.getTypeProduit() == TypeProduit.EN_QUANTITE) {
-            verifierDisponibiliteQuantitative(
-                    produit.getIdProduit(),
-                    ligne.getQuantite(),
-                    nouvelleDateDebut,
-                    nouvelleDateFin,
-                    reservationExclue
-            );
-        } else {
-            verifierDisponibiliteInstances(
-                    ligne,
-                    nouvelleDateDebut,
-                    nouvelleDateFin,
-                    reservationExclue
-            );
-        }
-    }
-    private void verifierDisponibiliteQuantitative(
-            Long idProduit,
-            Integer quantiteDemandee,
-            LocalDate dateDebut,
-            LocalDate dateFin,
-            Long reservationExclue) {
-        int quantiteReservee = ligneReservationRepo
-                .findQuantiteReserveeForProduitInPeriodExcludingReservation(
-                        idProduit, dateDebut, dateFin, reservationExclue
-                );
-        Produit produit = produitRepo.findById(idProduit)
-                .orElseThrow(() -> new CustomException("Produit introuvable"));
-        int quantiteTotale = produit.getQuantiteInitial();
-        int quantiteDisponible = quantiteTotale - quantiteReservee;
-        log.debug(" Disponibilité quantitative - Total: {}, Réservée: {}, Disponible: {}, Demandée: {}",
-                quantiteTotale, quantiteReservee, quantiteDisponible, quantiteDemandee);
-        if (quantiteDisponible < quantiteDemandee) {
-            throw new CustomException(String.format(
-                    "Stock insuffisant pour %s sur la période %s -> %s. " +
-                            "Disponible: %d, Demandé: %d",
-                    produit.getNomProduit(), dateDebut, dateFin,
-                    quantiteDisponible, quantiteDemandee
-            ));
-        }
-        log.info(" Disponibilité quantitative OK - {} unités disponibles", quantiteDisponible);
-    }
-    private void verifierDisponibiliteInstances(
-            LigneReservation ligne,
-            LocalDate dateDebut,
-            LocalDate dateFin,
-            Long reservationExclue) {
-        ligne.getInstancesReservees().forEach(instance -> {
-            long count = ligneReservationRepo
-                    .countReservationsForInstanceInPeriodExcludingReservation(
-                            instance.getIdInstance(),
-                            dateDebut,
-                            dateFin,
-                            reservationExclue
-                    );
-            if (count > 0) {
-                throw new CustomException(String.format(
-                        "Instance %s du produit %s n'est pas disponible sur la période %s -> %s",
-                        instance.getNumeroSerie(),
-                        ligne.getProduit().getNomProduit(),
-                        dateDebut,
-                        dateFin
-                ));
-            }
-        });
-        log.info(" Toutes les instances sont disponibles");
-    }
-    private void ajouterCommentaireHistorique(Reservation reservation, String commentaire) {
-        String commentaireActuel = reservation.getCommentaireAdmin();
-        reservation.setCommentaireAdmin(
-                (commentaireActuel != null ? commentaireActuel + "\n" : "") + commentaire
-        );
-        reservationRepo.save(reservation);
-    }
-    /**
-     * Construire le détail d'une ligne modifiée
-     */
-    private ModificationDatesResponseDto.DetailLigneModifiee construireDetailLigneModifiee(
-            LigneReservation ligne,
-            LocalDate ancienneDateDebut,
-            LocalDate ancienneDateFin,
-            LocalDate nouvelleDateDebut,
-            LocalDate nouvelleDateFin) {
-        return ModificationDatesResponseDto.DetailLigneModifiee.builder()
-                .idLigne(ligne.getIdLigneReservation())
-                .nomProduit(ligne.getProduit().getNomProduit())
-                .ancienneDateDebut(ancienneDateDebut)
-                .ancienneDateFin(ancienneDateFin)
-                .nouvelleDateDebut(nouvelleDateDebut)
-                .nouvelleDateFin(nouvelleDateFin)
-                .joursDifferenceDebut((int) ChronoUnit.DAYS.between(ancienneDateDebut, nouvelleDateDebut))
-                .joursDifferenceF((int) ChronoUnit.DAYS.between(ancienneDateFin, nouvelleDateFin))
-                .build();
-    }
-    /**
-     * Construire la réponse complète AVEC montants
-     */
-    private ModificationDatesResponseDto construireReponse(
-            Reservation reservation,
-            LocalDate ancienneDateDebutRes,
-            LocalDate ancienneDateFinRes,
-            List<ModificationDatesResponseDto.DetailLigneModifiee> detailsLignes,
-            String message,
-            double ancienMontant,
-            double nouveauMontant) {
-        ReservationResponseDto reservationDto = reservationService
-                .getReservationById(reservation.getIdReservation());
-        return ModificationDatesResponseDto.builder()
-                .succes(true)
-                .message(message)
-                .reservationMiseAJour(reservationDto)
-                .ancienneDateDebutReservation(ancienneDateDebutRes)
-                .ancienneDateFinReservation(ancienneDateFinRes)
-                .nouvelleDateDebutReservation(reservation.getDateDebut())
-                .nouvelleDateFinReservation(reservation.getDateFin())
-                .lignesModifiees(detailsLignes)
-                .ancienMontantTotal(ancienMontant)
-                .nouveauMontantTotal(nouveauMontant)
-                .differenceMontant(nouveauMontant - ancienMontant)
-                .build();
-    }
-    /**
-     * Récupérer une réservation ou lever une exception
-     */
-    private Reservation getReservationOrThrow(Long idReservation) {
-        return reservationRepo.findById(idReservation)
-                .orElseThrow(() -> new ReservationException.ReservationNotFoundException(
-                        "Réservation avec ID " + idReservation + " introuvable"
-                ));
-    }
-    private LigneReservation getLigneReservationOrThrow(Long idLigne) {
-        return ligneReservationRepo.findById(idLigne)
-                .orElseThrow(() -> new CustomException(
-                        "Ligne de réservation avec ID " + idLigne + " introuvable"
-                ));
+        return nouveauMontantNet;
     }
 }
 </file>
@@ -5819,6 +5423,7 @@ public interface FactureServiceInterface {
     FactureResponseDto regenererPdfFacture(Long idFacture, String username);
     FactureResponseDto genererOuMettreAJourFacture(Long idReservation, TypeFacture typeFacture, String username);
     void mettreAJourFactureDevisSafe(Long idReservation);
+    void annulerFacturesReservation(Long idReservation);
 }
 </file>
 
@@ -6500,6 +6105,478 @@ public class UtilisateurRoleServiceImpl implements UtilisateurRoleServiceInterfa
 }
 </file>
 
+<file path="src/main/java/tn/weeding/agenceevenementielle/services/Reservation/LigneReservationModificationDatesServiceImpl.java">
+package tn.weeding.agenceevenementielle.services.Reservation;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import tn.weeding.agenceevenementielle.dto.modifDateReservation.DecalerToutesLignesRequestDto;
+import tn.weeding.agenceevenementielle.dto.modifDateReservation.ModificationDatesResponseDto;
+import tn.weeding.agenceevenementielle.dto.modifDateReservation.ModifierPlusieurLignesRequestDto;
+import tn.weeding.agenceevenementielle.dto.modifDateReservation.ModifierUneLigneRequestDto;
+import tn.weeding.agenceevenementielle.dto.reservation.ReservationResponseDto;
+import tn.weeding.agenceevenementielle.entities.*;
+import tn.weeding.agenceevenementielle.entities.enums.StatutPaiementRes;
+import tn.weeding.agenceevenementielle.entities.enums.TypeFacture;
+import tn.weeding.agenceevenementielle.entities.enums.TypeProduit;
+import tn.weeding.agenceevenementielle.exceptions.CustomException;
+import tn.weeding.agenceevenementielle.exceptions.ReservationException;
+import tn.weeding.agenceevenementielle.repository.*;
+import tn.weeding.agenceevenementielle.services.FactureServiceInterface;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
+@Service
+@RequiredArgsConstructor
+@Slf4j
+@Transactional
+public class LigneReservationModificationDatesServiceImpl implements LigneReservationModificationDatesService {
+    private final LigneReservationRepository ligneReservationRepo;
+    private final ReservationRepository reservationRepo;
+    private final DateReservationValidator dateValidator;
+    private final ReservationServiceInterface reservationService;
+    private final ProduitRepository produitRepo;
+    private final MontantReservationCalculService montantCalculService;
+    private final UtilisateurRepository utilisateurRepo;
+    private final UtilisateurRoleRepository utilisateurRoleRepo;
+    private final FactureServiceInterface factureService;
+    @Override
+    public ModificationDatesResponseDto modifierUneLigne(
+            Long idReservation,
+            Long idLigne,
+            ModifierUneLigneRequestDto request,
+            String username) {
+        log.info("Modification d'une ligne - Réservation: {}, Ligne: {}", idReservation, idLigne);
+        Reservation reservation = getReservationOrThrow(idReservation);
+        LigneReservation ligne = getLigneReservationOrThrow(idLigne);
+        if (username != null) {
+            Utilisateur currentUser = utilisateurRepo.findByPseudo(username)
+                    .orElseThrow(() -> new CustomException("Utilisateur non trouvé"));
+            List<UtilisateurRole> utilisateurRoles =
+                    utilisateurRoleRepo.findByUtilisateurIdUtilisateur(currentUser.getIdUtilisateur());
+            boolean isAdmin = utilisateurRoles.stream()
+                    .anyMatch(ur -> {
+                        String roleName = ur.getRole().getNom();
+                        return "ADMIN".equals(roleName) || "MANAGER".equals(roleName);
+                    });
+            if (!isAdmin && !username.equals(reservation.getUtilisateur().getPseudo())) {
+                throw new CustomException("Vous ne pouvez modifier que vos propres réservations");
+            }
+        }
+        if (!ligne.getReservation().getIdReservation().equals(idReservation)) {
+            throw new CustomException("La ligne " + idLigne + " n'appartient pas à la réservation " + idReservation);
+        }
+        LocalDate ancienneDateDebut = ligne.getDateDebut();
+        LocalDate ancienneDateFin = ligne.getDateFin();
+        dateValidator.validerPeriodeReservation(
+                request.getNouvelleDateDebut(),
+                request.getNouvelleDateFin(),
+                "Modification ligne #" + idLigne
+        );
+        verifierDisponibilitePourLigne(
+                ligne,
+                request.getNouvelleDateDebut(),
+                request.getNouvelleDateFin(),
+                idReservation
+        );
+        ligne.setDateDebut(request.getNouvelleDateDebut());
+        ligne.setDateFin(request.getNouvelleDateFin());
+        ligneReservationRepo.save(ligne);
+        log.info(" Dates de la ligne {} mises à jour: {} -> {}",
+                idLigne, ancienneDateDebut, request.getNouvelleDateDebut());
+        LocalDate ancienneDateDebutRes = reservation.getDateDebut();
+        LocalDate ancienneDateFinRes = reservation.getDateFin();
+        double ancienMontantTotal = reservation.getMontantTotal() != null ? reservation.getMontantTotal() : 0.0;
+        boolean avaitRemise = aUneRemiseActive(reservation);
+        recalculerDatesReservation(reservation);
+        double nouveauMontantTotal = montantCalculService.recalculerEtMettreAJourMontantTotal(reservation);
+        verifierEtSynchroniserPaiement(reservation, nouveauMontantTotal);
+        boolean remiseAnnulee = avaitRemise && !aUneRemiseActive(reservation);
+        reservationRepo.save(reservation);
+        String infoRemise = remiseAnnulee ? " (Remise commerciale annulée suite à la baisse du montant)" : "";
+        String commentaire = String.format(
+                "[%s] Modification ligne #%d (%s):%n Dates changées de %s→%s vers %s→%s.%n%s Motif: %s.%n Responsable: %s%n",
+                LocalDateTime.now(),
+                idLigne,
+                ligne.getProduit().getNomProduit(),
+                ancienneDateDebut,
+                ancienneDateFin,
+                request.getNouvelleDateDebut(),
+                request.getNouvelleDateFin(),
+                remiseAnnulee ? " Remise annulée automatiquement.\n" : "",
+                request.getMotif() != null ? request.getMotif() : "Non spécifié",
+                username
+        );
+        ajouterCommentaireHistorique(reservation, commentaire);
+        mettreAJourFactureSiNecessaire(reservation, username);
+        // 8- Construire la réponse
+        return construireReponse(
+                reservation,
+                ancienneDateDebutRes,
+                ancienneDateFinRes,
+                List.of(construireDetailLigneModifiee(
+                        ligne,
+                        ancienneDateDebut,
+                        ancienneDateFin,
+                        request.getNouvelleDateDebut(),
+                        request.getNouvelleDateFin()
+                )),
+                String.format("Ligne #%d modifiée avec succès.%n Montant : %.2fDT → %.2fDT%s%n",
+                        idLigne, ancienMontantTotal, nouveauMontantTotal, infoRemise),
+                ancienMontantTotal,
+                nouveauMontantTotal
+        );
+    }
+    @Override
+    public ModificationDatesResponseDto decalerToutesLesLignes(
+            Long idReservation,
+            DecalerToutesLignesRequestDto request,
+            String username) {
+        log.info(" Décalage de toutes les lignes - Réservation: {}, Décalage: {} jours",
+                idReservation, request.getNombreJours());
+        Reservation reservation = getReservationOrThrow(idReservation);
+        List<LigneReservation> lignes = new ArrayList<>(reservation.getLigneReservations());
+        if (lignes.isEmpty()) {
+            throw new CustomException("Aucune ligne trouvée pour la réservation " + idReservation);
+        }
+        LocalDate ancienneDateDebutRes = reservation.getDateDebut();
+        LocalDate ancienneDateFinRes = reservation.getDateFin();
+        double montantTotal = reservation.getMontantTotal() != null ? reservation.getMontantTotal() : 0.0;
+        List<ModificationDatesResponseDto.DetailLigneModifiee> detailsLignes = new ArrayList<>();
+        for (LigneReservation ligne : lignes) {
+            LocalDate ancienneDateDebut = ligne.getDateDebut();
+            LocalDate ancienneDateFin = ligne.getDateFin();
+            LocalDate nouvelleDateDebut;
+            LocalDate nouvelleDateFin;
+            if(request.getNombreJours()<0){
+                 nouvelleDateDebut = ancienneDateDebut.minusDays(Math.abs(request.getNombreJours()));
+                 nouvelleDateFin = ancienneDateFin.minusDays(Math.abs(request.getNombreJours()));
+            }else {
+                 nouvelleDateDebut = ancienneDateDebut.plusDays(request.getNombreJours());
+                 nouvelleDateFin = ancienneDateFin.plusDays(request.getNombreJours());
+            }
+            dateValidator.validerPeriodeReservation(
+                    nouvelleDateDebut,
+                    nouvelleDateFin,
+                    "Décalage ligne #" + ligne.getIdLigneReservation()
+            );
+            verifierDisponibilitePourLigne(ligne, nouvelleDateDebut, nouvelleDateFin, idReservation);
+            ligne.setDateDebut(nouvelleDateDebut);
+            ligne.setDateFin(nouvelleDateFin);
+            ligneReservationRepo.save(ligne);
+            log.info(" Ligne {} décalée: {} -> {}",
+                    ligne.getIdLigneReservation(), ancienneDateDebut, nouvelleDateDebut);
+            detailsLignes.add(construireDetailLigneModifiee(
+                    ligne, ancienneDateDebut, ancienneDateFin, nouvelleDateDebut, nouvelleDateFin
+            ));
+        }
+        recalculerDatesReservation(reservation);
+        log.info(" Décalage uniquement : montant total inchangé = {}DT", montantTotal);
+        String commentaire = String.format(
+                "[%s] Décalage global de %+d jours pour toutes les lignes (%d produits).%n " +
+                        "Montant inchangé: %.2fDT.%n Motif: %s.%n responsable : %s%n",
+                LocalDateTime.now(),
+                request.getNombreJours(),
+                lignes.size(),
+                montantTotal,
+                request.getMotif(),
+                username
+        );
+        ajouterCommentaireHistorique(reservation, commentaire);
+        return construireReponse(
+                reservation,
+                ancienneDateDebutRes,
+                ancienneDateFinRes,
+                detailsLignes,
+                String.format("Toutes les lignes (%d) décalées de %+d jours.%n Montant inchangé: %.2fDT.%n",
+                        lignes.size(), request.getNombreJours(), montantTotal),
+                montantTotal,
+                montantTotal
+        );
+    }
+    @Override
+    public ModificationDatesResponseDto modifierPlusieurLignes(
+            Long idReservation,
+            ModifierPlusieurLignesRequestDto request,
+            String username) {
+        log.info(" Modification de plusieurs lignes - Réservation: {}, Nombre: {}",
+                idReservation, request.getModifications().size());
+        Reservation reservation = getReservationOrThrow(idReservation);
+        LocalDate ancienneDateDebutRes = reservation.getDateDebut();
+        LocalDate ancienneDateFinRes = reservation.getDateFin();
+        double ancienMontantTotal = reservation.getMontantTotal() != null ? reservation.getMontantTotal() : 0.0;
+        List<ModificationDatesResponseDto.DetailLigneModifiee> detailsLignes = new ArrayList<>();
+        for (ModifierPlusieurLignesRequestDto.ModificationLigneDto modif : request.getModifications()) {
+            LigneReservation ligne = getLigneReservationOrThrow(modif.getIdLigne());
+            if (!ligne.getReservation().getIdReservation().equals(idReservation)) {
+                throw new CustomException("La ligne " + modif.getIdLigne() +
+                        " n'appartient pas à la réservation " + idReservation);
+            }
+            LocalDate ancienneDateDebut = ligne.getDateDebut();
+            LocalDate ancienneDateFin = ligne.getDateFin();
+            dateValidator.validerPeriodeReservation(
+                    modif.getNouvelleDateDebut(),
+                    modif.getNouvelleDateFin(),
+                    "Modification ligne #" + modif.getIdLigne()
+            );
+            verifierDisponibilitePourLigne(
+                    ligne,
+                    modif.getNouvelleDateDebut(),
+                    modif.getNouvelleDateFin(),
+                    idReservation
+            );
+            ligne.setDateDebut(modif.getNouvelleDateDebut());
+            ligne.setDateFin(modif.getNouvelleDateFin());
+            ligneReservationRepo.save(ligne);
+            log.info(" Ligne {} modifiée: {} -> {}",
+                    modif.getIdLigne(), ancienneDateDebut, modif.getNouvelleDateDebut());
+            detailsLignes.add(construireDetailLigneModifiee(
+                    ligne, ancienneDateDebut, ancienneDateFin,
+                    modif.getNouvelleDateDebut(), modif.getNouvelleDateFin()
+            ));
+        }
+        boolean avaitRemise = aUneRemiseActive(reservation);
+        recalculerDatesReservation(reservation);
+        double nouveauMontantTotal = montantCalculService.recalculerEtMettreAJourMontantTotal(reservation);
+        verifierEtSynchroniserPaiement(reservation, nouveauMontantTotal);
+        boolean remiseAnnulee = avaitRemise && !aUneRemiseActive(reservation);
+        reservationRepo.save(reservation);
+        String infoRemise = remiseAnnulee ? " (Remise commerciale annulée suite à la baisse du montant)" : "";
+        String commentaire = String.format(
+                "[%s] Modification de %d lignes spécifiques.%n Montant : %.2fDT → %.2fDT (différence: %+.2fDT).%s%n Motif: %s.%n",
+                LocalDateTime.now(),
+                request.getModifications().size(),
+                ancienMontantTotal,
+                nouveauMontantTotal,
+                nouveauMontantTotal - ancienMontantTotal,
+                infoRemise,
+                request.getMotif() != null ? request.getMotif() : "Non spécifié"
+        );
+        ajouterCommentaireHistorique(reservation, commentaire);
+        mettreAJourFactureSiNecessaire(reservation, username);
+        return construireReponse(
+                reservation,
+                ancienneDateDebutRes,
+                ancienneDateFinRes,
+                detailsLignes,
+                String.format("%d lignes modifiées.%n Montant : %.2fDT → %.2fDT%s%n",
+                        request.getModifications().size(), ancienMontantTotal, nouveauMontantTotal, infoRemise),
+                ancienMontantTotal,
+                nouveauMontantTotal
+        );
+    }
+    private void recalculerDatesReservation(Reservation reservation) {
+        List<LigneReservation> lignes = new ArrayList<>(reservation.getLigneReservations());
+        if (lignes.isEmpty()) {
+            log.warn("Aucune ligne trouvée pour recalculer les dates");
+            return;
+        }
+        LocalDate minDebut = lignes.stream()
+                .map(LigneReservation::getDateDebut)
+                .min(Comparator.naturalOrder())
+                .orElseThrow(() -> new CustomException("Impossible de calculer la date de début"));
+        LocalDate maxFin = lignes.stream()
+                .map(LigneReservation::getDateFin)
+                .max(Comparator.naturalOrder())
+                .orElseThrow(() -> new CustomException("Impossible de calculer la date de fin"));
+        log.info(" Recalcul des dates de réservation: {} -> {}", minDebut, maxFin);
+        reservation.setDateDebut(minDebut);
+        reservation.setDateFin(maxFin);
+        reservationRepo.save(reservation);
+        log.info(" Dates de réservation recalculées: {} au {}", minDebut, maxFin);
+    }
+    private void verifierDisponibilitePourLigne(
+            LigneReservation ligne,
+            LocalDate nouvelleDateDebut,
+            LocalDate nouvelleDateFin,
+            Long reservationExclue) {
+        Produit produit = ligne.getProduit();
+        log.debug(" Vérification disponibilité - Produit: {} ({}), Période: {} -> {}",
+                produit.getNomProduit(), produit.getTypeProduit(), nouvelleDateDebut, nouvelleDateFin);
+        if (produit.getTypeProduit() == TypeProduit.EN_QUANTITE) {
+            verifierDisponibiliteQuantitative(
+                    produit.getIdProduit(),
+                    ligne.getQuantite(),
+                    nouvelleDateDebut,
+                    nouvelleDateFin,
+                    reservationExclue
+            );
+        } else {
+            verifierDisponibiliteInstances(
+                    ligne,
+                    nouvelleDateDebut,
+                    nouvelleDateFin,
+                    reservationExclue
+            );
+        }
+    }
+    private void verifierDisponibiliteQuantitative(
+            Long idProduit,
+            Integer quantiteDemandee,
+            LocalDate dateDebut,
+            LocalDate dateFin,
+            Long reservationExclue) {
+        int quantiteReservee = ligneReservationRepo
+                .findQuantiteReserveeForProduitInPeriodExcludingReservation(
+                        idProduit, dateDebut, dateFin, reservationExclue
+                );
+        Produit produit = produitRepo.findById(idProduit)
+                .orElseThrow(() -> new CustomException("Produit introuvable"));
+        int quantiteTotale = produit.getQuantiteInitial();
+        int quantiteDisponible = quantiteTotale - quantiteReservee;
+        log.debug(" Disponibilité quantitative - Total: {}, Réservée: {}, Disponible: {}, Demandée: {}",
+                quantiteTotale, quantiteReservee, quantiteDisponible, quantiteDemandee);
+        if (quantiteDisponible < quantiteDemandee) {
+            throw new CustomException(String.format(
+                    "Stock insuffisant pour %s sur la période %s -> %s. " +
+                            "Disponible: %d, Demandé: %d",
+                    produit.getNomProduit(), dateDebut, dateFin,
+                    quantiteDisponible, quantiteDemandee
+            ));
+        }
+        log.info(" Disponibilité quantitative OK - {} unités disponibles", quantiteDisponible);
+    }
+    private void verifierDisponibiliteInstances(
+            LigneReservation ligne,
+            LocalDate dateDebut,
+            LocalDate dateFin,
+            Long reservationExclue) {
+        ligne.getInstancesReservees().forEach(instance -> {
+            long count = ligneReservationRepo
+                    .countReservationsForInstanceInPeriodExcludingReservation(
+                            instance.getIdInstance(),
+                            dateDebut,
+                            dateFin,
+                            reservationExclue
+                    );
+            if (count > 0) {
+                throw new CustomException(String.format(
+                        "Instance %s du produit %s n'est pas disponible sur la période %s -> %s",
+                        instance.getNumeroSerie(),
+                        ligne.getProduit().getNomProduit(),
+                        dateDebut,
+                        dateFin
+                ));
+            }
+        });
+        log.info(" Toutes les instances sont disponibles");
+    }
+    private void ajouterCommentaireHistorique(Reservation reservation, String commentaire) {
+        String commentaireActuel = reservation.getCommentaireAdmin();
+        reservation.setCommentaireAdmin(
+                (commentaireActuel != null ? commentaireActuel + "\n" : "") + commentaire
+        );
+        reservationRepo.save(reservation);
+    }
+    /**
+     * Construire le détail d'une ligne modifiée
+     */
+    private ModificationDatesResponseDto.DetailLigneModifiee construireDetailLigneModifiee(
+            LigneReservation ligne,
+            LocalDate ancienneDateDebut,
+            LocalDate ancienneDateFin,
+            LocalDate nouvelleDateDebut,
+            LocalDate nouvelleDateFin) {
+        return ModificationDatesResponseDto.DetailLigneModifiee.builder()
+                .idLigne(ligne.getIdLigneReservation())
+                .nomProduit(ligne.getProduit().getNomProduit())
+                .ancienneDateDebut(ancienneDateDebut)
+                .ancienneDateFin(ancienneDateFin)
+                .nouvelleDateDebut(nouvelleDateDebut)
+                .nouvelleDateFin(nouvelleDateFin)
+                .joursDifferenceDebut((int) ChronoUnit.DAYS.between(ancienneDateDebut, nouvelleDateDebut))
+                .joursDifferenceF((int) ChronoUnit.DAYS.between(ancienneDateFin, nouvelleDateFin))
+                .build();
+    }
+    /**
+     * Construire la réponse complète AVEC montants
+     */
+    private ModificationDatesResponseDto construireReponse(
+            Reservation reservation,
+            LocalDate ancienneDateDebutRes,
+            LocalDate ancienneDateFinRes,
+            List<ModificationDatesResponseDto.DetailLigneModifiee> detailsLignes,
+            String message,
+            double ancienMontant,
+            double nouveauMontant) {
+        ReservationResponseDto reservationDto = reservationService
+                .getReservationById(reservation.getIdReservation());
+        return ModificationDatesResponseDto.builder()
+                .succes(true)
+                .message(message)
+                .reservationMiseAJour(reservationDto)
+                .ancienneDateDebutReservation(ancienneDateDebutRes)
+                .ancienneDateFinReservation(ancienneDateFinRes)
+                .nouvelleDateDebutReservation(reservation.getDateDebut())
+                .nouvelleDateFinReservation(reservation.getDateFin())
+                .lignesModifiees(detailsLignes)
+                .ancienMontantTotal(ancienMontant)
+                .nouveauMontantTotal(nouveauMontant)
+                .differenceMontant(nouveauMontant - ancienMontant)
+                .build();
+    }
+    /**
+     * Récupérer une réservation ou lever une exception
+     */
+    private Reservation getReservationOrThrow(Long idReservation) {
+        return reservationRepo.findById(idReservation)
+                .orElseThrow(() -> new ReservationException.ReservationNotFoundException(
+                        "Réservation avec ID " + idReservation + " introuvable"
+                ));
+    }
+    private LigneReservation getLigneReservationOrThrow(Long idLigne) {
+        return ligneReservationRepo.findById(idLigne)
+                .orElseThrow(() -> new CustomException(
+                        "Ligne de réservation avec ID " + idLigne + " introuvable"
+                ));
+    }
+    private boolean aUneRemiseActive(Reservation reservation) {
+        return (reservation.getRemiseMontant() != null && reservation.getRemiseMontant() > 0)
+                || (reservation.getRemisePourcentage() != null && reservation.getRemisePourcentage() > 0);
+    }
+    private void verifierEtSynchroniserPaiement(Reservation reservation, double nouveauMontantTotal) {
+        double montantPaye = reservation.getMontantPaye() != null ? reservation.getMontantPaye() : 0.0;
+        if (montantPaye > nouveauMontantTotal + 0.01) {
+            throw new CustomException(String.format(
+                    "Modification impossible : le nouveau montant total (%.2f DT) est inférieur au montant déjà payé (%.2f DT). Veuillez contacter l'administration.",
+                    nouveauMontantTotal,
+                    montantPaye
+            ));
+        }
+        if (montantPaye <= 0.01) {
+            reservation.setStatutPaiement(StatutPaiementRes.EN_ATTENTE_PAIEMENT);
+        } else if (montantPaye >= nouveauMontantTotal - 0.01) {
+            reservation.setStatutPaiement(StatutPaiementRes.TOTALEMENT_PAYE);
+        } else {
+            reservation.setStatutPaiement(StatutPaiementRes.PARTIELLEMENT_PAYE);
+        }
+    }
+    private void mettreAJourFactureSiNecessaire(Reservation reservation, String username) {
+        try {
+            TypeFacture typeFacture = switch (reservation.getStatutReservation()) {
+                case EN_ATTENTE -> TypeFacture.DEVIS;
+                case CONFIRME -> TypeFacture.PRO_FORMA;
+                case TERMINE -> TypeFacture.FINALE;
+                default -> null;
+            };
+            if (typeFacture != null) {
+                factureService.genererOuMettreAJourFacture(
+                        reservation.getIdReservation(),
+                        typeFacture,
+                        username
+                );
+            }
+        } catch (Exception e) {
+            log.error("Erreur mise à jour facture après modification de dates : {}", e.getMessage());
+        }
+    }
+}
+</file>
+
 <file path="src/main/java/tn/weeding/agenceevenementielle/services/AvisServiceImpl.java">
 package tn.weeding.agenceevenementielle.services;
 import lombok.RequiredArgsConstructor;
@@ -6989,12 +7066,9 @@ public class CodeGeneratorService {
         }
         LocalDate now = LocalDate.now();
         String datePart = now.format(DateTimeFormatter.ofPattern("yyyy-MM"));
-        String pattern = prefixe + "-" + datePart + "-%";
-        long count = factureRepository.findAll().stream()
-                .filter(f -> f.getNumeroFacture() != null && f.getNumeroFacture().startsWith(prefixe + "-" + datePart))
-                .count();
-        int numero = (int) count + 1;
-        String numeroFacture = String.format("%s-%s-%04d", prefixe, datePart, numero);
+        String prefixComplet = prefixe + "-" + datePart + "-";
+        long count = factureRepository.countByNumeroFactureStartingWith(prefixComplet);
+        String numeroFacture = String.format("%s%04d", prefixComplet, count + 1);
         log.info("Numéro de facture généré : {}", numeroFacture);
         return numeroFacture;
     }
@@ -8637,307 +8711,6 @@ public interface ProduitServiceInterface {
 }
 </file>
 
-<file path="src/main/java/tn/weeding/agenceevenementielle/services/PdfGeneratorService.java">
-package tn.weeding.agenceevenementielle.services;
-import com.itextpdf.text.*;
-import com.itextpdf.text.pdf.*;
-import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
-import org.springframework.stereotype.Service;
-import tn.weeding.agenceevenementielle.entities.*;
-import java.io.FileOutputStream;
-import java.io.IOException;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.nio.file.Paths;
-import java.time.LocalDate;
-import java.time.format.DateTimeFormatter;
-import java.time.temporal.ChronoUnit;
-@Service
-@RequiredArgsConstructor
-@Slf4j
-public class PdfGeneratorService {
-    private static final String PDF_DIRECTORY = "factures/";
-    private static final String LOGO_PATH = "src/main/resources/static/logo-elegant-hive.png";
-    private static final Font TITLE_FONT = new Font(Font.FontFamily.HELVETICA, 18, Font.BOLD, BaseColor.BLACK);
-    private static final Font HEADER_FONT = new Font(Font.FontFamily.HELVETICA, 12, Font.BOLD, BaseColor.BLACK);
-    private static final Font NORMAL_FONT = new Font(Font.FontFamily.HELVETICA, 10, Font.NORMAL, BaseColor.BLACK);
-    private static final Font SMALL_FONT = new Font(Font.FontFamily.HELVETICA, 8, Font.NORMAL, BaseColor.GRAY);
-    private static final double TVA_TAUX = 0.19;
-    public String genererPdfFacture(Facture facture) throws DocumentException, IOException {
-        Path directory = Paths.get(PDF_DIRECTORY);
-        if (!Files.exists(directory)) {
-            Files.createDirectories(directory);
-        }
-        String fileName = facture.getNumeroFacture().replace("/", "-") + ".pdf";
-        String filePath = PDF_DIRECTORY + fileName;
-        Path path = Paths.get(filePath);
-        Document document = null;
-        FileOutputStream fos = null;
-        PdfWriter writer = null;
-        try {
-            fos = new FileOutputStream(filePath);
-            document = new Document(PageSize.A4, 50, 50, 50, 50);
-            writer = PdfWriter.getInstance(document, fos);
-            document.open();
-            switch (facture.getTypeFacture()) {
-                case DEVIS:
-                    ajouterContenuDevis(document, facture);
-                    break;
-                case PRO_FORMA:
-                    ajouterContenuProForma(document, facture);
-                    break;
-                case FINALE:
-                    ajouterContenuFinale(document, facture);
-                    break;
-            }
-            document.close();
-            writer.close();
-            fos.close();
-            log.info("PDF généré avec succès : {}", filePath);
-            return filePath;
-        } catch (Exception e) {
-            log.error("Erreur génération PDF : {}", e.getMessage());
-            if (document != null && document.isOpen()) {
-                document.close();
-            }
-            if (writer != null) {
-                writer.close();
-            }
-            if (fos != null) {
-                try {
-                    fos.close();
-                } catch (IOException ex) {
-                    log.error("Erreur fermeture stream");
-                }
-            }
-            try {
-                if (Files.exists(path)) {
-                    Files.delete(path);
-                }
-            } catch (IOException ex) {
-            }
-            throw new RuntimeException("Erreur génération PDF : " + e.getMessage(), e);
-        }
-    }
-    private void ajouterContenuDevis(Document document, Facture facture) throws DocumentException, IOException {
-        Reservation reservation = facture.getReservation();
-        Utilisateur client = reservation.getUtilisateur();
-        Paragraph titre = new Paragraph("DEVIS", TITLE_FONT);
-        titre.setAlignment(Element.ALIGN_CENTER);
-        titre.setSpacingAfter(20);
-        document.add(titre);
-        ajouterEnteteFacture(document, client);
-        document.add(new Paragraph("N° " + facture.getNumeroFacture(), HEADER_FONT));
-        document.add(new Paragraph("Date : " + facture.getDateCreation().format(DateTimeFormatter.ofPattern("dd/MM/yyyy")), NORMAL_FONT));
-        document.add(new Paragraph("Statut : En attente de validation client", NORMAL_FONT));
-        document.add(Chunk.NEWLINE);
-        ajouterDetailsReservation(document, reservation);
-        ajouterTableauProduits(document, reservation);
-        ajouterTotaux(document, reservation);
-        ajouterConditions(document, facture, "Ce devis est valable 30 jours et ne constitue pas une réservation ferme.");
-    }
-    private void ajouterContenuProForma(Document document, Facture facture) throws DocumentException, IOException {
-        Reservation reservation = facture.getReservation();
-        Utilisateur client = reservation.getUtilisateur();
-        Paragraph titre = new Paragraph("FACTURE PRO-FORMA", TITLE_FONT);
-        titre.setAlignment(Element.ALIGN_CENTER);
-        titre.setSpacingAfter(20);
-        document.add(titre);
-        ajouterEnteteFacture(document, client);
-        document.add(new Paragraph("N° " + facture.getNumeroFacture(), HEADER_FONT));
-        document.add(new Paragraph("Date : " + facture.getDateCreation().format(DateTimeFormatter.ofPattern("dd/MM/yyyy")), NORMAL_FONT));
-        document.add(new Paragraph("Réservation : " + reservation.getReferenceReservation(), NORMAL_FONT));
-        document.add(Chunk.NEWLINE);
-        ajouterDetailsReservation(document, reservation);
-        ajouterTableauProduits(document, reservation);
-        ajouterTotaux(document, reservation);
-        ajouterConditions(document, facture, "Cette facture pro-forma peut être modifiée avant la livraison.");
-    }
-    private void ajouterContenuFinale(Document document, Facture facture) throws DocumentException, IOException {
-        Reservation reservation = facture.getReservation();
-        Utilisateur client = reservation.getUtilisateur();
-        Paragraph titre = new Paragraph("FACTURE", TITLE_FONT);
-        titre.setAlignment(Element.ALIGN_CENTER);
-        titre.setSpacingAfter(20);
-        document.add(titre);
-        ajouterEnteteFacture(document, client);
-        document.add(new Paragraph("N° " + facture.getNumeroFacture(), HEADER_FONT));
-        document.add(new Paragraph("Date : " + facture.getDateCreation().format(DateTimeFormatter.ofPattern("dd/MM/yyyy")), NORMAL_FONT));
-        document.add(new Paragraph("Date d'échéance : " + facture.getDateEcheance().format(DateTimeFormatter.ofPattern("dd/MM/yyyy")), NORMAL_FONT));
-        document.add(new Paragraph("Réservation : " + reservation.getReferenceReservation(), NORMAL_FONT));
-        document.add(Chunk.NEWLINE);
-        ajouterDetailsReservation(document, reservation);
-        ajouterTableauProduits(document, reservation);
-        ajouterTotaux(document, reservation);
-        ajouterInfosPaiement(document, reservation);
-        ajouterConditions(document, facture, "Facture définitive. Paiement à régler avant la date d'échéance.");
-    }
-    private void ajouterEnteteFacture(Document document, Utilisateur client) throws DocumentException, IOException {
-        PdfPTable table = new PdfPTable(2);
-        table.setWidthPercentage(100);
-        table.setWidths(new float[]{50, 50});
-        PdfPCell cellGauche = new PdfPCell();
-        cellGauche.setBorder(Rectangle.NO_BORDER);
-        cellGauche.setPaddingRight(10);
-        try {
-            Image logo = Image.getInstance(LOGO_PATH);
-            logo.scaleToFit(80, 80);
-            cellGauche.addElement(logo);
-        } catch (Exception e) {
-            log.warn("Logo introuvable : {}", LOGO_PATH);
-        }
-        cellGauche.addElement(new Paragraph("ELEGANT HIVE", HEADER_FONT));
-        cellGauche.addElement(new Paragraph("Agence événementiel", NORMAL_FONT));
-        cellGauche.addElement(new Paragraph("Adresse : Mahdia, Tunisie", SMALL_FONT));
-        cellGauche.addElement(new Paragraph("Tél : +216 98 661 402", SMALL_FONT));
-        cellGauche.addElement(new Paragraph("Email : contact@eleganthive.tn", SMALL_FONT));
-        PdfPCell cellDroite = new PdfPCell();
-        cellDroite.setBorder(Rectangle.NO_BORDER);
-        cellDroite.setHorizontalAlignment(Element.ALIGN_RIGHT);
-        cellDroite.setPaddingLeft(10);
-        Paragraph clientTitle = new Paragraph("CLIENT", HEADER_FONT);
-        clientTitle.setAlignment(Element.ALIGN_RIGHT);
-        cellDroite.addElement(clientTitle);
-        Paragraph clientNom = new Paragraph(client.getNom() + " " + client.getPrenom(), NORMAL_FONT);
-        clientNom.setAlignment(Element.ALIGN_RIGHT);
-        cellDroite.addElement(clientNom);
-        Paragraph clientEmail = new Paragraph("Email : " + client.getEmail(), SMALL_FONT);
-        clientEmail.setAlignment(Element.ALIGN_RIGHT);
-        cellDroite.addElement(clientEmail);
-        Paragraph clientTel = new Paragraph("Tél : " + (client.getTelephone() != null ? client.getTelephone() : "N/A"), SMALL_FONT);
-        clientTel.setAlignment(Element.ALIGN_RIGHT);
-        cellDroite.addElement(clientTel);
-        table.addCell(cellGauche);
-        table.addCell(cellDroite);
-        document.add(table);
-        document.add(Chunk.NEWLINE);
-    }
-    private void ajouterDetailsReservation(Document document, Reservation reservation) throws DocumentException {
-        document.add(new Paragraph("DÉTAILS DE LA RÉSERVATION", HEADER_FONT));
-        document.add(new Paragraph("Référence : " + reservation.getReferenceReservation(), NORMAL_FONT));
-        document.add(new Paragraph("Période : du " +
-                reservation.getDateDebut().format(DateTimeFormatter.ofPattern("dd/MM/yyyy")) +
-                " au " +
-                reservation.getDateFin().format(DateTimeFormatter.ofPattern("dd/MM/yyyy")),
-                NORMAL_FONT));
-        document.add(Chunk.NEWLINE);
-    }
-    private void ajouterTableauProduits(Document document, Reservation reservation) throws DocumentException {
-        PdfPTable table = new PdfPTable(5);
-        table.setWidthPercentage(100);
-        table.setWidths(new float[]{35, 12, 15, 18, 20});
-        ajouterCelluleEntete(table, "Produit");
-        ajouterCelluleEntete(table, "Quantité");
-        ajouterCelluleEntete(table, "Prix Unit.");
-        ajouterCelluleEntete(table, "Période");
-        ajouterCelluleEntete(table, "Sous-total");
-        for (LigneReservation ligne : reservation.getLigneReservations()) {
-            ajouterCellule(table, ligne.getProduit().getNomProduit());
-            ajouterCellule(table, String.valueOf(ligne.getQuantite()));
-            ajouterCellule(table, String.format("%.2f DT", ligne.getPrixUnitaire()));
-            long nbrJours = calculerNombreJours(ligne.getDateDebut(), ligne.getDateFin());
-            String periode = ligne.getDateDebut().format(DateTimeFormatter.ofPattern("dd/MM")) +
-                    " → " +
-                    ligne.getDateFin().format(DateTimeFormatter.ofPattern("dd/MM")) +
-                    " (" + nbrJours + "j)";
-            ajouterCellule(table, periode);
-            double sousTotal = ligne.getQuantite() * ligne.getPrixUnitaire() * nbrJours;
-            ajouterCellule(table, String.format("%.2f DT", sousTotal));
-        }
-        document.add(table);
-        document.add(Chunk.NEWLINE);
-    }
-    private void ajouterTotaux(Document document, Reservation reservation) throws DocumentException {
-        PdfPTable table = new PdfPTable(2);
-        table.setWidthPercentage(40);
-        table.setHorizontalAlignment(Element.ALIGN_RIGHT);
-        table.setWidths(new float[]{60, 40});
-        double montantTotalSansRemise = 0.0;
-        for (LigneReservation ligne : reservation.getLigneReservations()) {
-            long nbrJours = calculerNombreJours(ligne.getDateDebut(), ligne.getDateFin());
-            montantTotalSansRemise += ligne.getQuantite() * ligne.getPrixUnitaire() * nbrJours;
-        }
-        double montantHT_SansRemise = montantTotalSansRemise / (1 + TVA_TAUX);
-        ajouterLigneTotaux(table, "Sous-total HT :", String.format("%.2f DT", montantHT_SansRemise));
-        double montantTVA = montantHT_SansRemise * TVA_TAUX;
-        ajouterLigneTotaux(table, String.format("TVA (%.0f%%) :", TVA_TAUX * 100), String.format("%.2f DT", montantTVA));
-        ajouterLigneTotaux(table, "Total TTC (sans remise) :", String.format("%.2f DT", montantTotalSansRemise));
-        double montantRemise = 0.0;
-        if (reservation.getRemiseMontant() != null && reservation.getRemiseMontant() > 0) {
-            montantRemise = reservation.getRemiseMontant();
-            ajouterLigneTotaux(table, "Remise :", String.format("-%.2f DT", montantRemise));
-        }
-        else if (reservation.getRemisePourcentage() != null && reservation.getRemisePourcentage() > 0) {
-            montantRemise = montantTotalSansRemise * (reservation.getRemisePourcentage() / 100.0);
-            ajouterLigneTotaux(table,
-                    String.format("Remise (%.0f%%) :", reservation.getRemisePourcentage()),
-                    String.format("-%.2f DT", montantRemise));
-        }
-        double montantTotalApresRemise = montantTotalSansRemise - montantRemise;
-        PdfPCell cell1 = new PdfPCell(new Phrase("TOTAL TTC :", HEADER_FONT));
-        cell1.setBorder(Rectangle.NO_BORDER);
-        cell1.setHorizontalAlignment(Element.ALIGN_RIGHT);
-        table.addCell(cell1);
-        PdfPCell cell2 = new PdfPCell(new Phrase(String.format("%.2f DT", montantTotalApresRemise), HEADER_FONT));
-        cell2.setBorder(Rectangle.NO_BORDER);
-        cell2.setHorizontalAlignment(Element.ALIGN_RIGHT);
-        cell2.setBackgroundColor(BaseColor.LIGHT_GRAY);
-        table.addCell(cell2);
-        document.add(table);
-        document.add(Chunk.NEWLINE);
-    }
-    private void ajouterInfosPaiement(Document document, Reservation reservation) throws DocumentException {
-        document.add(new Paragraph("INFORMATIONS DE PAIEMENT", HEADER_FONT));
-        document.add(new Paragraph("Montant payé : " +
-                String.format("%.2f DT", reservation.getMontantPaye() != null ? reservation.getMontantPaye() : 0.0),
-                NORMAL_FONT));
-        Double restant = reservation.getMontantTotal() -
-                (reservation.getMontantPaye() != null ? reservation.getMontantPaye() : 0.0);
-        document.add(new Paragraph("Reste à payer : " + String.format("%.2f DT", restant), NORMAL_FONT));
-        document.add(Chunk.NEWLINE);
-    }
-    private void ajouterConditions(Document document, Facture facture, String messageSpecifique) throws DocumentException {
-        document.add(new Paragraph("CONDITIONS", HEADER_FONT));
-        document.add(new Paragraph(messageSpecifique, SMALL_FONT));
-        if (facture.getConditionsPaiement() != null) {
-            document.add(new Paragraph(facture.getConditionsPaiement(), SMALL_FONT));
-        }
-        if (facture.getNotes() != null) {
-            document.add(Chunk.NEWLINE);
-            document.add(new Paragraph("NOTES", HEADER_FONT));
-            document.add(new Paragraph(facture.getNotes(), SMALL_FONT));
-        }
-    }
-    private void ajouterCelluleEntete(PdfPTable table, String texte) {
-        PdfPCell cell = new PdfPCell(new Phrase(texte, HEADER_FONT));
-        cell.setBackgroundColor(BaseColor.LIGHT_GRAY);
-        cell.setHorizontalAlignment(Element.ALIGN_CENTER);
-        cell.setPadding(5);
-        table.addCell(cell);
-    }
-    private void ajouterCellule(PdfPTable table, String texte) {
-        PdfPCell cell = new PdfPCell(new Phrase(texte, NORMAL_FONT));
-        cell.setHorizontalAlignment(Element.ALIGN_CENTER);
-        cell.setPadding(5);
-        table.addCell(cell);
-    }
-    private void ajouterLigneTotaux(PdfPTable table, String label, String montant) {
-        PdfPCell cell1 = new PdfPCell(new Phrase(label, NORMAL_FONT));
-        cell1.setBorder(Rectangle.NO_BORDER);
-        cell1.setHorizontalAlignment(Element.ALIGN_RIGHT);
-        table.addCell(cell1);
-        PdfPCell cell2 = new PdfPCell(new Phrase(montant, NORMAL_FONT));
-        cell2.setBorder(Rectangle.NO_BORDER);
-        cell2.setHorizontalAlignment(Element.ALIGN_RIGHT);
-        table.addCell(cell2);
-    }
-    private long calculerNombreJours(LocalDate dateDebut, LocalDate dateFin) {
-        return ChronoUnit.DAYS.between(dateDebut, dateFin) + 1;
-    }
-}
-</file>
-
 <file path="src/main/java/tn/weeding/agenceevenementielle/controller/UtilisateurController.java">
 package tn.weeding.agenceevenementielle.controller;
 import jakarta.validation.Valid;
@@ -9080,6 +8853,311 @@ public class UtilisateurController {
     public ResponseEntity<?> verifierToken(@RequestParam String token) {
         utilisateurServiceInterface.verifierTokenActivation(token);
         return ResponseEntity.ok(Map.of("message", "Token valide"));
+    }
+}
+</file>
+
+<file path="src/main/java/tn/weeding/agenceevenementielle/services/PdfGeneratorService.java">
+package tn.weeding.agenceevenementielle.services;
+import com.itextpdf.text.*;
+import com.itextpdf.text.pdf.*;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.stereotype.Service;
+import tn.weeding.agenceevenementielle.entities.*;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.time.LocalDate;
+import java.time.format.DateTimeFormatter;
+import java.time.temporal.ChronoUnit;
+@Service
+@RequiredArgsConstructor
+@Slf4j
+public class PdfGeneratorService {
+    private static final String PDF_DIRECTORY = "factures/";
+    private static final String LOGO_PATH = "src/main/resources/static/logo-elegant-hive.png";
+    private static final Font TITLE_FONT = new Font(Font.FontFamily.HELVETICA, 18, Font.BOLD, BaseColor.BLACK);
+    private static final Font HEADER_FONT = new Font(Font.FontFamily.HELVETICA, 12, Font.BOLD, BaseColor.BLACK);
+    private static final Font NORMAL_FONT = new Font(Font.FontFamily.HELVETICA, 10, Font.NORMAL, BaseColor.BLACK);
+    private static final Font SMALL_FONT = new Font(Font.FontFamily.HELVETICA, 8, Font.NORMAL, BaseColor.GRAY);
+    private static final double TVA_TAUX = 0.19;
+    public String genererPdfFacture(Facture facture) throws DocumentException, IOException {
+        Path directory = Paths.get(PDF_DIRECTORY);
+        if (!Files.exists(directory)) {
+            Files.createDirectories(directory);
+        }
+        String fileName = facture.getNumeroFacture().replace("/", "-") + ".pdf";
+        String filePath = PDF_DIRECTORY + fileName;
+        Path path = Paths.get(filePath);
+        Document document = null;
+        FileOutputStream fos = null;
+        PdfWriter writer = null;
+        try {
+            fos = new FileOutputStream(filePath);
+            document = new Document(PageSize.A4, 50, 50, 50, 50);
+            writer = PdfWriter.getInstance(document, fos);
+            document.open();
+            switch (facture.getTypeFacture()) {
+                case DEVIS:
+                    ajouterContenuDevis(document, facture);
+                    break;
+                case PRO_FORMA:
+                    ajouterContenuProForma(document, facture);
+                    break;
+                case FINALE:
+                    ajouterContenuFinale(document, facture);
+                    break;
+            }
+            document.close();
+            writer.close();
+            fos.close();
+            log.info("PDF généré avec succès : {}", filePath);
+            return filePath;
+        } catch (Exception e) {
+            log.error("Erreur génération PDF : {}", e.getMessage());
+            if (document != null && document.isOpen()) {
+                document.close();
+            }
+            if (writer != null) {
+                writer.close();
+            }
+            if (fos != null) {
+                try {
+                    fos.close();
+                } catch (IOException ex) {
+                    log.error("Erreur fermeture stream");
+                }
+            }
+            try {
+                if (Files.exists(path)) {
+                    Files.delete(path);
+                }
+            } catch (IOException ex) {
+            }
+            throw new RuntimeException("Erreur génération PDF : " + e.getMessage(), e);
+        }
+    }
+    private void ajouterContenuDevis(Document document, Facture facture) throws DocumentException, IOException {
+        Reservation reservation = facture.getReservation();
+        Utilisateur client = reservation.getUtilisateur();
+        Paragraph titre = new Paragraph("DEVIS", TITLE_FONT);
+        titre.setAlignment(Element.ALIGN_CENTER);
+        titre.setSpacingAfter(20);
+        document.add(titre);
+        ajouterEnteteFacture(document, client);
+        document.add(new Paragraph("N° " + facture.getNumeroFacture(), HEADER_FONT));
+        document.add(new Paragraph("Date : " + facture.getDateCreation().format(DateTimeFormatter.ofPattern("dd/MM/yyyy")), NORMAL_FONT));
+        document.add(new Paragraph("Statut : En attente de validation client", NORMAL_FONT));
+        document.add(Chunk.NEWLINE);
+        ajouterDetailsReservation(document, reservation);
+        ajouterTableauProduits(document, reservation);
+        ajouterTotaux(document, reservation);
+        String mentionValidite = reservation.getDateExpirationDevis() != null
+                ? "Ce devis est valable jusqu'au " + reservation.getDateExpirationDevis().format(DateTimeFormatter.ofPattern("dd/MM/yyyy")) + " et ne constitue pas une réservation ferme."
+                : "Ce devis est valable 7 jours et ne constitue pas une réservation ferme.";
+        ajouterConditions(document, facture, mentionValidite);
+    }
+    private void ajouterContenuProForma(Document document, Facture facture) throws DocumentException, IOException {
+        Reservation reservation = facture.getReservation();
+        Utilisateur client = reservation.getUtilisateur();
+        Paragraph titre = new Paragraph("FACTURE PRO-FORMA", TITLE_FONT);
+        titre.setAlignment(Element.ALIGN_CENTER);
+        titre.setSpacingAfter(20);
+        document.add(titre);
+        ajouterEnteteFacture(document, client);
+        document.add(new Paragraph("N° " + facture.getNumeroFacture(), HEADER_FONT));
+        document.add(new Paragraph("Date : " + facture.getDateCreation().format(DateTimeFormatter.ofPattern("dd/MM/yyyy")), NORMAL_FONT));
+        document.add(new Paragraph("Réservation : " + reservation.getReferenceReservation(), NORMAL_FONT));
+        document.add(Chunk.NEWLINE);
+        ajouterDetailsReservation(document, reservation);
+        ajouterTableauProduits(document, reservation);
+        ajouterTotaux(document, reservation);
+        ajouterConditions(document, facture, "Cette facture pro-forma peut être modifiée avant la livraison.");
+    }
+    private void ajouterContenuFinale(Document document, Facture facture) throws DocumentException, IOException {
+        Reservation reservation = facture.getReservation();
+        Utilisateur client = reservation.getUtilisateur();
+        Paragraph titre = new Paragraph("FACTURE", TITLE_FONT);
+        titre.setAlignment(Element.ALIGN_CENTER);
+        titre.setSpacingAfter(20);
+        document.add(titre);
+        ajouterEnteteFacture(document, client);
+        document.add(new Paragraph("N° " + facture.getNumeroFacture(), HEADER_FONT));
+        document.add(new Paragraph("Date : " + facture.getDateCreation().format(DateTimeFormatter.ofPattern("dd/MM/yyyy")), NORMAL_FONT));
+        document.add(new Paragraph("Date d'échéance : " + facture.getDateEcheance().format(DateTimeFormatter.ofPattern("dd/MM/yyyy")), NORMAL_FONT));
+        document.add(new Paragraph("Réservation : " + reservation.getReferenceReservation(), NORMAL_FONT));
+        document.add(Chunk.NEWLINE);
+        ajouterDetailsReservation(document, reservation);
+        ajouterTableauProduits(document, reservation);
+        ajouterTotaux(document, reservation);
+        ajouterInfosPaiement(document, reservation);
+        ajouterConditions(document, facture, "Facture définitive. Paiement à régler avant la date d'échéance.");
+    }
+    private void ajouterEnteteFacture(Document document, Utilisateur client) throws DocumentException, IOException {
+        PdfPTable table = new PdfPTable(2);
+        table.setWidthPercentage(100);
+        table.setWidths(new float[]{50, 50});
+        PdfPCell cellGauche = new PdfPCell();
+        cellGauche.setBorder(Rectangle.NO_BORDER);
+        cellGauche.setPaddingRight(10);
+        try {
+            Image logo = Image.getInstance(LOGO_PATH);
+            logo.scaleToFit(80, 80);
+            cellGauche.addElement(logo);
+        } catch (Exception e) {
+            log.warn("Logo introuvable : {}", LOGO_PATH);
+        }
+        cellGauche.addElement(new Paragraph("ELEGANT HIVE", HEADER_FONT));
+        cellGauche.addElement(new Paragraph("Agence événementiel", NORMAL_FONT));
+        cellGauche.addElement(new Paragraph("Adresse : Mahdia, Tunisie", SMALL_FONT));
+        cellGauche.addElement(new Paragraph("Tél : +216 98 661 402", SMALL_FONT));
+        cellGauche.addElement(new Paragraph("Email : contact@eleganthive.tn", SMALL_FONT));
+        PdfPCell cellDroite = new PdfPCell();
+        cellDroite.setBorder(Rectangle.NO_BORDER);
+        cellDroite.setHorizontalAlignment(Element.ALIGN_RIGHT);
+        cellDroite.setPaddingLeft(10);
+        Paragraph clientTitle = new Paragraph("CLIENT", HEADER_FONT);
+        clientTitle.setAlignment(Element.ALIGN_RIGHT);
+        cellDroite.addElement(clientTitle);
+        Paragraph clientNom = new Paragraph(client.getNom() + " " + client.getPrenom(), NORMAL_FONT);
+        clientNom.setAlignment(Element.ALIGN_RIGHT);
+        cellDroite.addElement(clientNom);
+        Paragraph clientEmail = new Paragraph("Email : " + client.getEmail(), SMALL_FONT);
+        clientEmail.setAlignment(Element.ALIGN_RIGHT);
+        cellDroite.addElement(clientEmail);
+        Paragraph clientTel = new Paragraph("Tél : " + (client.getTelephone() != null ? client.getTelephone() : "N/A"), SMALL_FONT);
+        clientTel.setAlignment(Element.ALIGN_RIGHT);
+        cellDroite.addElement(clientTel);
+        table.addCell(cellGauche);
+        table.addCell(cellDroite);
+        document.add(table);
+        document.add(Chunk.NEWLINE);
+    }
+    private void ajouterDetailsReservation(Document document, Reservation reservation) throws DocumentException {
+        document.add(new Paragraph("DÉTAILS DE LA RÉSERVATION", HEADER_FONT));
+        document.add(new Paragraph("Référence : " + reservation.getReferenceReservation(), NORMAL_FONT));
+        document.add(new Paragraph("Période : du " +
+                reservation.getDateDebut().format(DateTimeFormatter.ofPattern("dd/MM/yyyy")) +
+                " au " +
+                reservation.getDateFin().format(DateTimeFormatter.ofPattern("dd/MM/yyyy")),
+                NORMAL_FONT));
+        document.add(Chunk.NEWLINE);
+    }
+    private void ajouterTableauProduits(Document document, Reservation reservation) throws DocumentException {
+        PdfPTable table = new PdfPTable(5);
+        table.setWidthPercentage(100);
+        table.setWidths(new float[]{35, 12, 15, 18, 20});
+        ajouterCelluleEntete(table, "Produit");
+        ajouterCelluleEntete(table, "Quantité");
+        ajouterCelluleEntete(table, "Prix Unit.");
+        ajouterCelluleEntete(table, "Période");
+        ajouterCelluleEntete(table, "Sous-total");
+        for (LigneReservation ligne : reservation.getLigneReservations()) {
+            ajouterCellule(table, ligne.getProduit().getNomProduit());
+            ajouterCellule(table, String.valueOf(ligne.getQuantite()));
+            ajouterCellule(table, String.format("%.2f DT", ligne.getPrixUnitaire()));
+            long nbrJours = calculerNombreJours(ligne.getDateDebut(), ligne.getDateFin());
+            String periode = ligne.getDateDebut().format(DateTimeFormatter.ofPattern("dd/MM")) +
+                    " → " +
+                    ligne.getDateFin().format(DateTimeFormatter.ofPattern("dd/MM")) +
+                    " (" + nbrJours + "j)";
+            ajouterCellule(table, periode);
+            double sousTotal = ligne.getQuantite() * ligne.getPrixUnitaire() * nbrJours;
+            ajouterCellule(table, String.format("%.2f DT", sousTotal));
+        }
+        document.add(table);
+        document.add(Chunk.NEWLINE);
+    }
+    private void ajouterTotaux(Document document, Reservation reservation) throws DocumentException {
+        PdfPTable table = new PdfPTable(2);
+        table.setWidthPercentage(40);
+        table.setHorizontalAlignment(Element.ALIGN_RIGHT);
+        table.setWidths(new float[]{60, 40});
+        double montantTotalSansRemise = 0.0;
+        for (LigneReservation ligne : reservation.getLigneReservations()) {
+            long nbrJours = calculerNombreJours(ligne.getDateDebut(), ligne.getDateFin());
+            montantTotalSansRemise += ligne.getQuantite() * ligne.getPrixUnitaire() * nbrJours;
+        }
+        double montantRemise = 0.0;
+        String labelRemise = null;
+        if (reservation.getRemiseMontant() != null && reservation.getRemiseMontant() > 0) {
+            montantRemise = reservation.getRemiseMontant();
+            labelRemise = "Remise :";
+        } else if (reservation.getRemisePourcentage() != null && reservation.getRemisePourcentage() > 0) {
+            montantRemise = montantTotalSansRemise * (reservation.getRemisePourcentage() / 100.0);
+            labelRemise = String.format("Remise (%.0f%%) :", reservation.getRemisePourcentage());
+        }
+        double montantTotalApresRemise = Math.max(0.0, montantTotalSansRemise - montantRemise);
+        double montantHT = montantTotalApresRemise / (1 + TVA_TAUX);
+        double montantTVA = montantTotalApresRemise - montantHT;
+        if (montantRemise > 0 && labelRemise != null) {
+            ajouterLigneTotaux(table, "Total TTC (sans remise) :", String.format("%.2f DT", montantTotalSansRemise));
+            ajouterLigneTotaux(table, labelRemise, String.format("-%.2f DT", montantRemise));
+        }
+        ajouterLigneTotaux(table, "Sous-total HT :", String.format("%.2f DT", montantHT));
+        ajouterLigneTotaux(table, String.format("TVA (%.0f%%) :", TVA_TAUX * 100), String.format("%.2f DT", montantTVA));
+        PdfPCell cell1 = new PdfPCell(new Phrase("TOTAL TTC :", HEADER_FONT));
+        cell1.setBorder(Rectangle.NO_BORDER);
+        cell1.setHorizontalAlignment(Element.ALIGN_RIGHT);
+        table.addCell(cell1);
+        PdfPCell cell2 = new PdfPCell(new Phrase(String.format("%.2f DT", montantTotalApresRemise), HEADER_FONT));
+        cell2.setBorder(Rectangle.NO_BORDER);
+        cell2.setHorizontalAlignment(Element.ALIGN_RIGHT);
+        cell2.setBackgroundColor(BaseColor.LIGHT_GRAY);
+        table.addCell(cell2);
+        document.add(table);
+        document.add(Chunk.NEWLINE);
+    }
+    private void ajouterInfosPaiement(Document document, Reservation reservation) throws DocumentException {
+        document.add(new Paragraph("INFORMATIONS DE PAIEMENT", HEADER_FONT));
+        document.add(new Paragraph("Montant payé : " +
+                String.format("%.2f DT", reservation.getMontantPaye() != null ? reservation.getMontantPaye() : 0.0),
+                NORMAL_FONT));
+        Double restant = reservation.getMontantTotal() -
+                (reservation.getMontantPaye() != null ? reservation.getMontantPaye() : 0.0);
+        document.add(new Paragraph("Reste à payer : " + String.format("%.2f DT", restant), NORMAL_FONT));
+        document.add(Chunk.NEWLINE);
+    }
+    private void ajouterConditions(Document document, Facture facture, String messageSpecifique) throws DocumentException {
+        document.add(new Paragraph("CONDITIONS", HEADER_FONT));
+        document.add(new Paragraph(messageSpecifique, SMALL_FONT));
+        if (facture.getConditionsPaiement() != null) {
+            document.add(new Paragraph(facture.getConditionsPaiement(), SMALL_FONT));
+        }
+        if (facture.getNotes() != null) {
+            document.add(Chunk.NEWLINE);
+            document.add(new Paragraph("NOTES", HEADER_FONT));
+            document.add(new Paragraph(facture.getNotes(), SMALL_FONT));
+        }
+    }
+    private void ajouterCelluleEntete(PdfPTable table, String texte) {
+        PdfPCell cell = new PdfPCell(new Phrase(texte, HEADER_FONT));
+        cell.setBackgroundColor(BaseColor.LIGHT_GRAY);
+        cell.setHorizontalAlignment(Element.ALIGN_CENTER);
+        cell.setPadding(5);
+        table.addCell(cell);
+    }
+    private void ajouterCellule(PdfPTable table, String texte) {
+        PdfPCell cell = new PdfPCell(new Phrase(texte, NORMAL_FONT));
+        cell.setHorizontalAlignment(Element.ALIGN_CENTER);
+        cell.setPadding(5);
+        table.addCell(cell);
+    }
+    private void ajouterLigneTotaux(PdfPTable table, String label, String montant) {
+        PdfPCell cell1 = new PdfPCell(new Phrase(label, NORMAL_FONT));
+        cell1.setBorder(Rectangle.NO_BORDER);
+        cell1.setHorizontalAlignment(Element.ALIGN_RIGHT);
+        table.addCell(cell1);
+        PdfPCell cell2 = new PdfPCell(new Phrase(montant, NORMAL_FONT));
+        cell2.setBorder(Rectangle.NO_BORDER);
+        cell2.setHorizontalAlignment(Element.ALIGN_RIGHT);
+        table.addCell(cell2);
+    }
+    private long calculerNombreJours(LocalDate dateDebut, LocalDate dateFin) {
+        return ChronoUnit.DAYS.between(dateDebut, dateFin) + 1;
     }
 }
 </file>
@@ -10261,6 +10339,7 @@ import tn.weeding.agenceevenementielle.dto.facture.GenererFactureRequestDto;
 import tn.weeding.agenceevenementielle.entities.*;
 import tn.weeding.agenceevenementielle.entities.enums.StatutFacture;
 import tn.weeding.agenceevenementielle.entities.enums.StatutLivraison;
+import tn.weeding.agenceevenementielle.entities.enums.StatutPaiementRes;
 import tn.weeding.agenceevenementielle.entities.enums.TypeFacture;
 import tn.weeding.agenceevenementielle.exceptions.CustomException;
 import tn.weeding.agenceevenementielle.repository.FactureRepository;
@@ -10271,6 +10350,7 @@ import java.nio.file.Paths;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.stream.Collectors;
@@ -10295,24 +10375,26 @@ public class FactureServiceImpl implements FactureServiceInterface {
             throw new CustomException("Une facture de type " + request.getTypeFacture() + " existe déjà pour cette réservation");
         }
         if(request.getTypeFacture()==TypeFacture.PRO_FORMA){
-            Optional<Facture> factureExistante = factureRepository
+            factureRepository
                     .findByReservation_IdReservationAndTypeFacture(request.getIdReservation(), TypeFacture.DEVIS)
                     .stream()
-                    .findFirst();
-            if(factureExistante.isPresent()){
-                factureExistante.get().setStatutFacture(StatutFacture.ANNULEE);
-                factureRepository.save(factureExistante.get());
-            }
+                    .filter(f -> f.getStatutFacture() != StatutFacture.ANNULEE && f.getStatutFacture() != StatutFacture.PAYEE)
+                    .forEach(f -> {
+                        f.setStatutFacture(StatutFacture.REMPLACEE);
+                        factureRepository.save(f);
+                    });
         } else if (request.getTypeFacture()==TypeFacture.FINALE) {
-            List<Facture> factureExistante = factureRepository
-                    .findByReservation_IdReservationAndTypeFacture(request.getIdReservation(), TypeFacture.DEVIS);
-            List<Facture> factureExistanteProForma = factureRepository
-                    .findByReservation_IdReservationAndTypeFacture(request.getIdReservation(), TypeFacture.PRO_FORMA);
-            factureExistante.addAll(factureExistanteProForma);
-            if(!factureExistante.isEmpty()){
-                for (Facture facture : factureExistante){
-                    facture.setStatutFacture(StatutFacture.ANNULEE);
-                    factureRepository.save(facture);
+            List<Facture> facturesPrecedentes = new ArrayList<>();
+            facturesPrecedentes.addAll(
+                    factureRepository.findByReservation_IdReservationAndTypeFacture(request.getIdReservation(), TypeFacture.DEVIS)
+            );
+            facturesPrecedentes.addAll(
+                    factureRepository.findByReservation_IdReservationAndTypeFacture(request.getIdReservation(), TypeFacture.PRO_FORMA)
+            );
+            for (Facture f : facturesPrecedentes) {
+                if (f.getStatutFacture() != StatutFacture.ANNULEE && f.getStatutFacture() != StatutFacture.PAYEE) {
+                    f.setStatutFacture(StatutFacture.REMPLACEE);
+                    factureRepository.save(f);
                 }
             }
         }
@@ -10443,6 +10525,9 @@ public class FactureServiceImpl implements FactureServiceInterface {
         if (facture.getStatutFacture() == StatutFacture.ANNULEE) {
             throw new CustomException("Impossible de modifier une facture annulée");
         }
+        if (facture.getStatutFacture() == StatutFacture.REMPLACEE) {
+            throw new CustomException("Impossible de modifier une facture remplacée (document archivé)");
+        }
         if (facture.getTypeFacture() == TypeFacture.FINALE &&
                 facture.getReservation().getStatutLivraisonRes() == StatutLivraison.LIVREE) {
             throw new CustomException("Impossible de modifier une facture finale après livraison");
@@ -10462,25 +10547,7 @@ public class FactureServiceImpl implements FactureServiceInterface {
     }
     private Facture creerFacture(Reservation reservation, TypeFacture typeFacture, String username) {
         String numeroFacture = codeGeneratorService.genererNumeroFacture(typeFacture);
-        double montantTotalSansRemise = 0.0;
-        for (LigneReservation ligne : reservation.getLigneReservations()) {
-            long nbrJours = java.time.temporal.ChronoUnit.DAYS.between(
-                    ligne.getDateDebut(),
-                    ligne.getDateFin()
-            ) + 1;
-            montantTotalSansRemise += ligne.getQuantite() * ligne.getPrixUnitaire() * nbrJours;
-        }
-        double montantHT_SansRemise = montantTotalSansRemise / (1 + TVA_TAUX);
-        double montantTVA = montantHT_SansRemise * TVA_TAUX;
-        double montantRemise = 0.0;
-        if (reservation.getRemiseMontant() != null && reservation.getRemiseMontant() > 0) {
-            montantRemise = reservation.getRemiseMontant();
-        }
-        else if (reservation.getRemisePourcentage() != null && reservation.getRemisePourcentage() > 0) {
-            montantRemise = montantTotalSansRemise * (reservation.getRemisePourcentage() / 100.0);
-        }
-        double montantTotalApresRemise = montantTotalSansRemise - montantRemise;
-        StatutFacture statut = determinerStatutInitial(typeFacture);
+        StatutFacture statut = determinerStatutInitial(typeFacture, reservation);
         LocalDate dateEcheance = typeFacture == TypeFacture.FINALE
                 ? LocalDate.now().plusDays(30)
                 : null;
@@ -10491,18 +10558,26 @@ public class FactureServiceImpl implements FactureServiceInterface {
         facture.setStatutFacture(statut);
         facture.setDateCreation(LocalDateTime.now());
         facture.setDateEcheance(dateEcheance);
-        facture.setMontantHT(montantHT_SansRemise);
-        facture.setMontantTVA(montantTVA);
-        facture.setMontantRemise(montantRemise);
-        facture.setMontantTTC(montantTotalSansRemise);
-        log.info(" Calculs facture : Total sans remise={}DT, Remise={}DT, HT={}DT, TVA={}DT, TTC={}DT",
-                montantTotalSansRemise, montantRemise, montantHT_SansRemise, montantTVA, montantTotalApresRemise);
+        facture.setGenerePar(username);
+        mettreAJourMontantsFacture(facture, reservation);
+        log.info("Calculs facture : Statut={}, Remise={}DT, HT={}DT, TVA={}DT, TTC={}DT",
+                facture.getStatutFacture(),
+                facture.getMontantRemise(),
+                facture.getMontantHT(),
+                facture.getMontantTVA(),
+                facture.getMontantTTC());
         return facture;
     }
-    private StatutFacture determinerStatutInitial(TypeFacture typeFacture) {
+    private StatutFacture determinerStatutInitial(TypeFacture typeFacture, Reservation reservation) {
         return switch (typeFacture) {
             case PRO_FORMA -> StatutFacture.EN_ATTENTE_LIVRAISON;
-            case FINALE -> StatutFacture.A_REGLER;
+            case FINALE -> {
+                double total = reservation.getMontantTotal() != null ? reservation.getMontantTotal() : 0.0;
+                double paye = reservation.getMontantPaye() != null ? reservation.getMontantPaye() : 0.0;
+                boolean dejaSoldee = reservation.getStatutPaiement() == StatutPaiementRes.TOTALEMENT_PAYE
+                        || (total > 0 && paye >= total - 0.01);
+                yield  dejaSoldee ? StatutFacture.PAYEE : StatutFacture.A_REGLER;
+            }
             default -> StatutFacture.EN_ATTENTE_VALIDATION_CLIENT;
         };
     }
@@ -10551,8 +10626,8 @@ public class FactureServiceImpl implements FactureServiceInterface {
         } else if (reservation.getRemisePourcentage() != null && reservation.getRemisePourcentage() > 0) {
             montantRemise = montantTotalSansRemise * (reservation.getRemisePourcentage() / 100.0);
         }
-        double montantTTC = reservation.getMontantTotal();
-        double montantHT = montantTTC / 1.19;
+        double montantTTC = Math.max(0.0, montantTotalSansRemise - montantRemise);
+        double montantHT = montantTTC / (1 + TVA_TAUX);
         double montantTVA = montantTTC - montantHT;
         facture.setMontantHT(montantHT);
         facture.setMontantTVA(montantTVA);
@@ -10564,7 +10639,7 @@ public class FactureServiceImpl implements FactureServiceInterface {
      *  Met à jour la facture DEVIS de manière sûre
      *
      */
-    @Transactional(readOnly = true)
+    @Transactional
     public void mettreAJourFactureDevisSafe(Long idReservation) {
         try {
             log.info(" Mise à jour sécurisée de la facture DEVIS pour réservation {}", idReservation);
@@ -10583,14 +10658,31 @@ public class FactureServiceImpl implements FactureServiceInterface {
                 String cheminPDF = pdfGeneratorService.genererPdfFacture(facture);
                 facture.setCheminPDF(cheminPDF);
                 factureRepository.save(facture);
+                notifierMiseAJourFacture("FACTURE_MISE_A_JOUR", idReservation, "Devis " + facture.getNumeroFacture() + " mis à jour");
                 log.info(" Facture DEVIS {} mise à jour avec succès",
                         facture.getNumeroFacture());
-            } else {
-                log.info(" Aucune facture DEVIS à mettre à jour");
             }
         } catch (Exception e) {
             log.error(" Erreur lors de la mise à jour de la facture DEVIS : {}",
                     e.getMessage(), e);
+        }
+    }
+    @Override
+    public void annulerFacturesReservation(Long idReservation) {
+        List<Facture> factures = factureRepository.findByReservation_IdReservation(idReservation);
+        boolean auMoinsUneAnnulee = false;
+        for (Facture facture : factures) {
+            if (facture.getStatutFacture() != StatutFacture.PAYEE
+                    && facture.getStatutFacture() != StatutFacture.ANNULEE
+                    && facture.getStatutFacture() != StatutFacture.REMPLACEE) {
+                facture.setStatutFacture(StatutFacture.ANNULEE);
+                factureRepository.save(facture);
+                auMoinsUneAnnulee = true;
+                log.info("Facture {} ({}) passée au statut ANNULEE", facture.getNumeroFacture(), facture.getTypeFacture());
+            }
+        }
+        if (auMoinsUneAnnulee) {
+            notifierMiseAJourFacture("FACTURE_ANNULEE", idReservation, null);
         }
     }
     private void notifierMiseAJourFacture(String action, Long idReservation, String message) {
@@ -10636,6 +10728,7 @@ import tn.weeding.agenceevenementielle.services.ProduitServiceInterface;
 import tn.weeding.agenceevenementielle.services.StockStatistiquesDto;
 import java.time.LocalDate;
 import java.util.Date;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 @RestController
@@ -10827,24 +10920,20 @@ public class ProduitController {
             @Parameter(description = "Date de fin (format: yyyy-MM-dd)") LocalDate dateFin) {
         log.info("Vérification disponibilité produit ID: {}, quantité: {}, période: {} -> {}",
                 id, quantite, dateDebut, dateFin);
-        Boolean disponible = produitService.verifierDisponibiliteSurPeriode(
-                id, quantite, dateDebut, dateFin);
-        Map<String, Object> response = new java.util.HashMap<>();
+        Integer quantiteDisponible = produitService.calculerQuantiteDisponibleSurPeriode(id, dateDebut, dateFin);
+        int stockDispo = quantiteDisponible != null ? quantiteDisponible : 0;
+        boolean disponible = quantite != null && quantite > 0 && stockDispo >= quantite;
+        String message = disponible
+                ? "Produit disponible pour cette période"
+                : String.format("Stock insuffisant : seulement %d unité(s) disponible(s) pour cette période", stockDispo);
+        Map<String, Object> response = new HashMap<>();
         response.put("idProduit", id);
         response.put("quantiteDemandee", quantite);
+        response.put("quantiteDisponible", stockDispo);
+        response.put("disponible", disponible);
         response.put("dateDebut", dateDebut);
         response.put("dateFin", dateFin);
-        response.put("disponible", disponible);
-        Integer quantiteDispo = produitService.calculerQuantiteDisponibleSurPeriode(
-                id, dateDebut, dateFin);
-        response.put("quantiteDisponible", quantiteDispo);
-        if (!disponible) {
-            response.put("message", String.format(
-                    "Stock insuffisant : %d unités disponibles",
-                    quantiteDispo));
-        } else {
-            response.put("message", "Produit disponible pour la période demandée");
-        }
+        response.put("message", message);
         return ResponseEntity.ok(response);
     }
     @GetMapping("/catalogue-disponible")
@@ -11556,6 +11645,7 @@ public class LigneReservationServiceImpl implements LigneReservationServiceInter
         recalculerDatesReservation(reservation);
         double ancienMontant = reservation.getMontantTotal() != null ? reservation.getMontantTotal() : 0.0;
         double nouveauMontant = montantCalculService.recalculerEtMettreAJourMontantTotal(reservation);
+        verifierEtSynchroniserPaiement(reservation, nouveauMontant);
         reservationRepo.save(reservation);
         log.info("Montant recalculé aprés Ajout nouvelle ligne: {}DT → {}DT (différence: {}DT)",
                 ancienMontant, nouveauMontant, nouveauMontant - ancienMontant);
@@ -11744,6 +11834,7 @@ public class LigneReservationServiceImpl implements LigneReservationServiceInter
         recalculerDatesReservation(reservation);
         double ancienMontant = reservation.getMontantTotal() != null ? reservation.getMontantTotal() : 0.0;
         double nouveauMontant = montantCalculService.recalculerEtMettreAJourMontantTotal(reservation);
+        verifierEtSynchroniserPaiement(reservation, nouveauMontant);
         reservationRepo.save(reservation);
         log.info(" Montant recalculé aprés modification: {}DT → {}DT (différence: {}DT)",
                 ancienMontant, nouveauMontant, nouveauMontant - ancienMontant);
@@ -11936,6 +12027,11 @@ public class LigneReservationServiceImpl implements LigneReservationServiceInter
                     "Impossible de supprimer une ligne d'une réservation en cours. "
             );
         }
+        if (ligneReservationRepo.findByReservation_IdReservation(reservation.getIdReservation()).size() <= 1) {
+            throw new CustomException(
+                    "Impossible de supprimer le dernier produit de la réservation. Veuillez plutôt annuler la réservation."
+            );
+        }
         List<InstanceProduit> instancesDeLaLigne = new ArrayList<>();
         if (produit.getTypeProduit() == TypeProduit.AVEC_REFERENCE
                 && ligne.getInstancesReservees() != null) {
@@ -11976,6 +12072,7 @@ public class LigneReservationServiceImpl implements LigneReservationServiceInter
         recalculerDatesReservation(reservation);
         double ancienMontant = reservation.getMontantTotal() != null ? reservation.getMontantTotal() : 0.0;
         double nouveauMontant = montantCalculService.recalculerEtMettreAJourMontantTotal(reservation);
+        verifierEtSynchroniserPaiement(reservation, nouveauMontant);
         reservationRepo.save(reservation);
         log.info("Montant recalculé: {}DT → {}DT (différence: {}DT)",
                 ancienMontant, nouveauMontant, nouveauMontant - ancienMontant);
@@ -12220,6 +12317,23 @@ public class LigneReservationServiceImpl implements LigneReservationServiceInter
         reservation.setDateDebut(minDebut);
         reservation.setDateFin(maxFin);
         log.info("Dates réservation recalculées: {} → {}", minDebut, maxFin);
+    }
+    private void verifierEtSynchroniserPaiement(Reservation reservation, double nouveauMontantTotal) {
+        double montantPaye = reservation.getMontantPaye() != null ? reservation.getMontantPaye() : 0.0;
+        if (montantPaye > nouveauMontantTotal + 0.01) {
+            throw new CustomException(String.format(
+                    "Modification impossible : le nouveau montant total (%.2f DT) est inférieur au montant déjà payé (%.2f DT). Veuillez contacter l'administration.",
+                    nouveauMontantTotal,
+                    montantPaye
+            ));
+        }
+        if (montantPaye <= 0.01) {
+            reservation.setStatutPaiement(StatutPaiementRes.EN_ATTENTE_PAIEMENT);
+        } else if (montantPaye >= nouveauMontantTotal - 0.01) {
+            reservation.setStatutPaiement(StatutPaiementRes.TOTALEMENT_PAYE);
+        } else {
+            reservation.setStatutPaiement(StatutPaiementRes.PARTIELLEMENT_PAYE);
+        }
     }
 }
 </file>
@@ -13710,6 +13824,7 @@ public class ReservationServiceImpl implements ReservationServiceInterface {
         if (reservation.getStatutReservation() != StatutReservation.EN_ATTENTE) {
             throw new CustomException("Seuls les devis en attente peuvent être modifiés");
         }
+        double ancienMontantTotal = reservation.getMontantTotal() != null ? reservation.getMontantTotal() : 0.0;
         if (modificationDto.getLignesModifiees() != null) {
             for (LigneModificationDto ligneModif : modificationDto.getLignesModifiees()) {
                 LigneReservation ligne = ligneReservationRepo.findById(ligneModif.getIdLigneReservation())
@@ -13727,25 +13842,31 @@ public class ReservationServiceImpl implements ReservationServiceInterface {
                 ligneReservationRepo.save(ligne);
             }
         }
-        double montantOriginal2 = reservation.getLigneReservations().stream()
+        double montantBrut = reservation.getLigneReservations().stream()
                 .mapToDouble(ligne -> ligne.getQuantite() * ligne.getPrixUnitaire()*
                         (ChronoUnit.DAYS.between(ligne.getDateDebut(), ligne.getDateFin()) + 1))
                 .sum();
-        double montantFinal = montantOriginal2;
+        reservation.setMontantOriginal(montantBrut);
+        double montantFinal = montantBrut;
         reservation.setRemisePourcentage(0.0);
         reservation.setRemiseMontant(0.0);
         if (modificationDto.getRemisePourcentage() != null && modificationDto.getRemisePourcentage() > 0) {
-            double remise = montantOriginal2 * (modificationDto.getRemisePourcentage() / 100.0);
-            montantFinal -= remise;
-            log.info(" Remise de {}%: -{} TND", modificationDto.getRemisePourcentage(), remise);
+            double remise = montantBrut * (modificationDto.getRemisePourcentage() / 100.0);
+            montantFinal = montantBrut - remise;
             reservation.setRemisePourcentage(modificationDto.getRemisePourcentage());
             reservation.setRemiseMontant(0.0);
-        }
-        if (modificationDto.getRemiseMontant() != null && modificationDto.getRemiseMontant() > 0) {
-            montantFinal -= modificationDto.getRemiseMontant();
-            log.info(" Remise fixe: -{} TND", modificationDto.getRemiseMontant());
+            log.info(" Remise de {}%: -{} TND", modificationDto.getRemisePourcentage(), remise);
+        }else if (modificationDto.getRemiseMontant() != null && modificationDto.getRemiseMontant() > 0) {
+            if (modificationDto.getRemiseMontant() > montantBrut) {
+                throw new CustomException(String.format(
+                        "La remise fixe (%.2f DT) ne peut pas dépasser le montant brut du devis (%.2f DT)",
+                        modificationDto.getRemiseMontant(), montantBrut
+                ));
+            }
+            montantFinal = montantBrut - modificationDto.getRemiseMontant();
             reservation.setRemiseMontant(modificationDto.getRemiseMontant());
             reservation.setRemisePourcentage(0.0);
+            log.info(" Remise fixe: -{} TND", modificationDto.getRemiseMontant());
         }
         if (montantFinal < 0) {
             montantFinal = 0.0;
@@ -13857,6 +13978,7 @@ public class ReservationServiceImpl implements ReservationServiceInterface {
             reservation.setStatutReservation(StatutReservation.ANNULE);
             reservation.setCommentaireClient(validationDto.getCommentaireClient());
             reservationRepo.save(reservation);
+            factureService.annulerFacturesReservation(reservation.getIdReservation());
             notificationService.creerNotificationPourStaff(
                     TypeNotification.SYSTEME_ALERTE,
                     "Devis refusé par le client",
@@ -13896,6 +14018,7 @@ public class ReservationServiceImpl implements ReservationServiceInterface {
                             " Veuillez créer un nouveau devis."
             );
             reservationRepo.save(reservation);
+            factureService.annulerFacturesReservation(reservation.getIdReservation());
             throw new CustomException(
                     "Impossible de valider le devis car certains produits ne sont plus disponibles. " +
                             e.getMessage()
@@ -13990,6 +14113,7 @@ public class ReservationServiceImpl implements ReservationServiceInterface {
             log.info(" Libération du stock pour réservation CONFIRMÉE");
            Reservation reservationlibere = libererStockReservation(reservation);
             reservationlibere.setStatutReservation(StatutReservation.ANNULE);
+            factureService.annulerFacturesReservation(reservation.getIdReservation());
             reservationlibere.setCommentaireClient(motif);
             reservationlibere.setStockReserve(false);
             reservationRepo.save(reservationlibere);
@@ -13997,6 +14121,7 @@ public class ReservationServiceImpl implements ReservationServiceInterface {
         }else if (reservation.getStatutReservation() == StatutReservation.EN_ATTENTE) {
             log.info("Annulation devis EN_ATTENTE (pas de stock réservé)");
             reservation.setStatutReservation(StatutReservation.ANNULE);
+            factureService.annulerFacturesReservation(reservation.getIdReservation());
             reservation.setCommentaireClient(motif);
             reservationRepo.save(reservation);
             log.info("Devis annulé (aucune libération de stock nécessaire)");
@@ -14048,6 +14173,7 @@ public class ReservationServiceImpl implements ReservationServiceInterface {
             log.info("Libération du stock pour réservation CONFIRMÉE : Par {}",username);
             Reservation reservationlibere = libererStockReservation(reservation);
             reservationlibere.setStatutReservation(StatutReservation.ANNULE);
+            factureService.annulerFacturesReservation(reservation.getIdReservation());
             reservationlibere.setCommentaireAdmin(motif);
             reservationlibere.setStockReserve(false);
             reservationRepo.save(reservationlibere);
@@ -14055,6 +14181,7 @@ public class ReservationServiceImpl implements ReservationServiceInterface {
         }else if (reservation.getStatutReservation() == StatutReservation.EN_ATTENTE) {
             log.info("Annulation devis EN_ATTENTE (pas de stock réservé) :  Par {}",username);
             reservation.setStatutReservation(StatutReservation.ANNULE);
+            factureService.annulerFacturesReservation(reservation.getIdReservation());
             reservation.setCommentaireAdmin(motif);
             reservationRepo.save(reservation);
             log.info("Devis annulé (aucune libération de stock nécessaire) :  Par {}",username);

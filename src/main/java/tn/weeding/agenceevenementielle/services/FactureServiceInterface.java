@@ -44,4 +44,8 @@ public interface FactureServiceInterface {
     FactureResponseDto genererOuMettreAJourFacture(Long idReservation, TypeFacture typeFacture, String username);
 
     void mettreAJourFactureDevisSafe(Long idReservation);
+
+    void annulerFacturesReservation(Long idReservation);
+    void rafraichirPdfApresPaiement(Long idReservation);
+    void marquerProFormaLivree(Long idReservation);
 }

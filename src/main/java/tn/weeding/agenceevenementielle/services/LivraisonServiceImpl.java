@@ -40,6 +40,7 @@ public class LivraisonServiceImpl implements LivraisonServiceInterface {
     private final ProduitRepository produitRepo;
     private final NotificationServiceInterface notificationService;
     private final EmailService emailService;
+    private final FactureServiceImpl factureServiceImpl;
 
     // ============================================
     // CRUD LIVRAISONS
@@ -530,6 +531,7 @@ public class LivraisonServiceImpl implements LivraisonServiceInterface {
                         // Mettre la réservation en EN_COURS
                         reservation.setStatutLivraisonRes(StatutLivraison.LIVREE);
                         // Le save sera fait automatiquement par JPA grâce à la cascade
+                        factureServiceImpl.marquerProFormaLivree(reservation.getIdReservation());
                         log.info("Réservation {} passée EN_COURS (toutes les lignes sont livrées)",
                                 reservation.getReferenceReservation());
                         livraison.setStatutLivraison(nouveauStatut);
@@ -749,7 +751,7 @@ public class LivraisonServiceImpl implements LivraisonServiceInterface {
             if (toutesLignesReservationLivrees) {
                 reservation.setStatutLivraisonRes(StatutLivraison.LIVREE);
                 reservationRepo.save(reservation);
-
+                factureServiceImpl.marquerProFormaLivree(reservation.getIdReservation());
                 log.info("TOUTES les lignes de la réservation {} sont livrées",
                         reservation.getReferenceReservation());
             }
@@ -1390,6 +1392,16 @@ public class LivraisonServiceImpl implements LivraisonServiceInterface {
 
                 log.info("Réservation {} : TOUTES les lignes retournées → Statut TERMINE",
                         reservation.getReferenceReservation());
+                try {
+                    factureServiceImpl.genererOuMettreAJourFacture(
+                            reservation.getIdReservation(),
+                            TypeFacture.FINALE,
+                            username
+                    );
+                    log.info("Facture FINALE générée automatiquement pour la réservation {}", reservation.getReferenceReservation());
+                } catch (Exception e) {
+                    log.error("Erreur lors de la génération automatique de la facture FINALE : {}", e.getMessage(), e);
+                }
             }
         } else {
             // Certaines lignes sont retournées, d'autres non
