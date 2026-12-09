@@ -51,6 +51,12 @@ public class PaiementServiceImpl implements PaiementServiceInterface{
                 reservation.getStatutReservation() != StatutReservation.TERMINE) {
             throw new CustomException("Impossible d'ajouter un paiement à une réservation non confirmée ou annulée");
         }
+        if ((dto.getModePaiement() == ModePaiement.D17
+                || dto.getModePaiement() == ModePaiement.FLOUCI
+                || dto.getModePaiement() == ModePaiement.VIREMENT)
+                && (dto.getReferenceExterne() == null || dto.getReferenceExterne().trim().isEmpty())) {
+            throw new CustomException("La référence de transaction est obligatoire pour ce mode de paiement");
+        }
 
         Double montantDejaPayeValide = calculerMontantPaye(dto.getIdReservation());
         Double montantRestant = reservation.getMontantTotal() - montantDejaPayeValide;

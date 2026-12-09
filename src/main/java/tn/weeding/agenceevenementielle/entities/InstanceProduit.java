@@ -81,7 +81,6 @@ public class InstanceProduit implements Serializable {
     /**
      * Date de prochaine maintenance prévue
      */
-    @Future
     private LocalDate dateProchaineMaintenance;
 
     /**

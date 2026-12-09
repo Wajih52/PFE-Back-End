@@ -85,6 +85,8 @@ public interface LivraisonServiceInterface {
      */
     LigneReservationResponseDto marquerLigneLivree(Long idLigne, String username);
 
+    List<LigneReservationResponseDto> marquerPlusieursLignesLivrees(List<Long> idLignes, String username);
+
 
     // ============================================
     // GESTION DES STATUTS
@@ -160,4 +162,13 @@ public interface LivraisonServiceInterface {
      * Marquer une ligne comme "Retournée" (complète)
      */
     LigneReservationResponseDto marquerLigneRetournee(Long idLigne, String username);
+
+    // Démarrer le retour pour toute la livraison
+    LivraisonResponseDto marquerLivraisonEnRetour(Long idLivraison, String username);
+
+    // Multi-sélection : passer plusieurs lignes en RETOUR
+    List<LigneReservationResponseDto> marquerPlusieursLignesEnRetour(List<Long> idLignes, String username);
+
+    // Multi-sélection : confirmer le retour au stock de plusieurs lignes (RETOURNEE)
+    List<LigneReservationResponseDto> marquerPlusieursLignesRetournees(List<Long> idLignes, String username);
 }

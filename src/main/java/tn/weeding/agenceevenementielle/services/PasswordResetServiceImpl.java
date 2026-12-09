@@ -33,10 +33,11 @@ public class PasswordResetServiceImpl implements PasswordResetService {
     @Override
     @Transactional
     public void demanderReinitialisationMotDePasse(PasswordResetRequestDto request) {
-        log.info("Demande de réinitialisation pour: {}", request.getEmail());
 
+        log.info("Demande de réinitialisation pour: {}", request.getEmail());
+        String emailNormalise = request.getEmail().trim().toLowerCase();
         // 1. Chercher l'utilisateur par email
-        Utilisateur utilisateur = utilisateurRepository.findByEmail(request.getEmail())
+        Utilisateur utilisateur = utilisateurRepository.findByEmail(emailNormalise)
                 .orElseThrow(() -> {
                     log.warn("Email non trouvé : {}", request.getEmail());
                      return new CustomException("Aucun compte associé à cet email");});

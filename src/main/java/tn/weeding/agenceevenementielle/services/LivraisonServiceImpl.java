@@ -103,7 +103,7 @@ public class LivraisonServiceImpl implements LivraisonServiceInterface {
         livraison.setObservations(dto.getObservations());
 
         // Statut initial selon la date
-        if (dto.getDateLivraison().equals(LocalDate.now())) {
+        if (!dto.getDateLivraison().isAfter(LocalDate.now())) {
             livraison.setStatutLivraison(StatutLivraison.EN_ATTENTE);
             log.info("Date de livraison = aujourd'hui → Statut = EN_ATTENTE");
         } else {
@@ -192,6 +192,27 @@ public class LivraisonServiceImpl implements LivraisonServiceInterface {
         livraison.setDateLivraison(dto.getDateLivraison());
         livraison.setHeureLivraison(dto.getHeureLivraison());
         livraison.setObservations(dto.getObservations());
+
+        if (livraison.getStatutLivraison() == StatutLivraison.NOT_TODAY
+                || livraison.getStatutLivraison() == StatutLivraison.EN_ATTENTE) {
+
+            StatutLivraison statutCalcule = !dto.getDateLivraison().isAfter(LocalDate.now())
+                    ? StatutLivraison.EN_ATTENTE
+                    : StatutLivraison.NOT_TODAY;
+
+            livraison.setStatutLivraison(statutCalcule);
+
+            List<LigneReservation> lignesLiees = ligneReservationRepo.findByLivraison_IdLivraison(idLivraison);
+            for (LigneReservation l : lignesLiees) {
+                l.setStatutLivraisonLigne(statutCalcule);
+                ligneReservationRepo.save(l);
+            }
+            if (!lignesLiees.isEmpty() && lignesLiees.get(0).getReservation() != null) {
+                Reservation res = lignesLiees.get(0).getReservation();
+                res.setStatutLivraisonRes(statutCalcule);
+                reservationRepo.save(res);
+            }
+        }
 
         // Si les lignes de réservation ont changé
         if (dto.getIdLignesReservation() != null && !dto.getIdLignesReservation().isEmpty()) {
@@ -502,39 +523,35 @@ public class LivraisonServiceImpl implements LivraisonServiceInterface {
                 break;
 
             case LIVREE:
-                log.info("Passage LIVREE: Produits livrés chez le client");
-                if (!lignes.isEmpty()) {
-                    reservation = lignes.get(0).getReservation();
-                    // Vérifier si toutes les lignes de la réservation sont livrées
-                    List<LigneReservation> toutesLignes =
-                            ligneReservationRepo.findByReservation_IdReservation(reservation.getIdReservation());
-                    boolean toutesLivrees = toutesLignes.stream()
-                            .allMatch(l -> l.getStatutLivraisonLigne() == StatutLivraison.LIVREE);
-                    if (toutesLivrees && reservation.getStatutReservation() == StatutReservation.CONFIRME) {
-                        // Changer le statut de la livraison et des lignes
-                        for (LigneReservation ligne : lignes) {
-                            ligne.setStatutLivraisonLigne(StatutLivraison.LIVREE);
+                log.info("Passage LIVREE: Toutes les lignes de la livraison #{} sont livrées", idLivraison);
+                for (LigneReservation ligne : lignes) {
+                    if (ligne.getStatutLivraisonLigne() != StatutLivraison.LIVREE) {
+                        ligne.setStatutLivraisonLigne(StatutLivraison.LIVREE);
 
-                            // Si produit avec référence, passer les instances en EN_UTILISATION
-                            if (ligne.getProduit().getTypeProduit() == TypeProduit.AVEC_REFERENCE
-                                    && ligne.getInstancesReservees() != null) {
-                                for (InstanceProduit instance : ligne.getInstancesReservees()) {
+                        if (ligne.getProduit().getTypeProduit() == TypeProduit.AVEC_REFERENCE
+                                && ligne.getInstancesReservees() != null) {
+                            for (InstanceProduit instance : ligne.getInstancesReservees()) {
+                                if (instance.getStatut() == StatutInstance.EN_LIVRAISON) {
                                     instance.setStatut(StatutInstance.EN_UTILISATION);
-                                    instanceProduitRepo.save(instance);
                                 }
-                                log.info("{} instances passées en EN_UTILISATION",
-                                        ligne.getInstancesReservees().size());
                             }
-
-                            ligneReservationRepo.save(ligne);
+                            instanceProduitRepo.saveAll(ligne.getInstancesReservees());
                         }
-                        // Mettre la réservation en EN_COURS
+                    }
+                }
+                ligneReservationRepo.saveAll(lignes);
+                livraison.setStatutLivraison(StatutLivraison.LIVREE);
+
+                if (reservation != null) {
+                    List<LigneReservation> toutesLignesReservation =
+                            ligneReservationRepo.findByReservation_IdReservation(reservation.getIdReservation());
+                    boolean toutesLignesResLivrees = toutesLignesReservation.stream()
+                            .allMatch(l -> l.getStatutLivraisonLigne() == StatutLivraison.LIVREE);
+
+                    if (toutesLignesResLivrees && reservation.getStatutReservation() == StatutReservation.CONFIRME) {
                         reservation.setStatutLivraisonRes(StatutLivraison.LIVREE);
-                        // Le save sera fait automatiquement par JPA grâce à la cascade
+                        reservationRepo.save(reservation);
                         factureServiceImpl.marquerProFormaLivree(reservation.getIdReservation());
-                        log.info("Réservation {} passée EN_COURS (toutes les lignes sont livrées)",
-                                reservation.getReferenceReservation());
-                        livraison.setStatutLivraison(nouveauStatut);
                     }
                 }
                 break;
@@ -792,6 +809,88 @@ public class LivraisonServiceImpl implements LivraisonServiceInterface {
 
         // Retourner le DTO de la ligne mise à jour
         return toLigneReservationResponseDto(ligne);
+    }
+
+    @Override
+    public List<LigneReservationResponseDto> marquerPlusieursLignesLivrees(List<Long> idLignes, String username) {
+        if (idLignes == null || idLignes.isEmpty()) {
+            throw new CustomException("Veuillez sélectionner au moins une ligne à livrer.");
+        }
+
+        List<LigneReservation> lignes = ligneReservationRepo.findAllById(idLignes);
+        if (lignes.size() != idLignes.size()) {
+            throw new CustomException("Certaines lignes de réservation sont introuvables.");
+        }
+
+        Livraison livraison = lignes.get(0).getLivraison();
+        if (livraison == null) {
+            throw new CustomException("Ces lignes ne sont associées à aucune livraison.");
+        }
+
+        boolean memeLivraison = lignes.stream()
+                .allMatch(l -> l.getLivraison() != null &&
+                        l.getLivraison().getIdLivraison().equals(livraison.getIdLivraison()));
+        if (!memeLivraison) {
+            throw new CustomException("Toutes les lignes sélectionnées doivent appartenir à la même livraison.");
+        }
+
+        if (livraison.getStatutLivraison() != StatutLivraison.EN_COURS) {
+            throw new CustomException("La livraison doit être EN_COURS pour marquer des lignes comme livrées.");
+        }
+
+        List<InstanceProduit> instancesAMettreAJour = new ArrayList<>();
+
+        for (LigneReservation ligne : lignes) {
+            if (ligne.getStatutLivraisonLigne() == StatutLivraison.LIVREE) {
+                continue;
+            }
+            ligne.setStatutLivraisonLigne(StatutLivraison.LIVREE);
+
+            if (ligne.getProduit().getTypeProduit() == TypeProduit.AVEC_REFERENCE
+                    && ligne.getInstancesReservees() != null) {
+                for (InstanceProduit instance : ligne.getInstancesReservees()) {
+                    if (instance.getStatut() == StatutInstance.EN_LIVRAISON) {
+                        instance.setStatut(StatutInstance.EN_UTILISATION);
+                        instancesAMettreAJour.add(instance);
+                    }
+                }
+            }
+        }
+
+        // Sauvegardes groupées en base
+        if (!instancesAMettreAJour.isEmpty()) {
+            instanceProduitRepo.saveAll(instancesAMettreAJour);
+        }
+        ligneReservationRepo.saveAll(lignes);
+
+        // vérification globale pour la livraison et la réservation
+        List<LigneReservation> toutesLignesDeLivraison =
+                ligneReservationRepo.findByLivraison_IdLivraison(livraison.getIdLivraison());
+        boolean toutesLignesLivrees = toutesLignesDeLivraison.stream()
+                .allMatch(l -> l.getStatutLivraisonLigne() == StatutLivraison.LIVREE);
+
+        if (toutesLignesLivrees) {
+            livraison.setStatutLivraison(StatutLivraison.LIVREE);
+            livraisonRepo.save(livraison);
+
+            Reservation reservation = lignes.get(0).getReservation();
+            if (reservation != null) {
+                List<LigneReservation> toutesLignesRes =
+                        ligneReservationRepo.findByReservation_IdReservation(reservation.getIdReservation());
+                boolean toutesLignesResLivrees = toutesLignesRes.stream()
+                        .allMatch(l -> l.getStatutLivraisonLigne() == StatutLivraison.LIVREE);
+
+                if (toutesLignesResLivrees && reservation.getStatutReservation() == StatutReservation.CONFIRME) {
+                    reservation.setStatutLivraisonRes(StatutLivraison.LIVREE);
+                    reservationRepo.save(reservation);
+                    factureServiceImpl.marquerProFormaLivree(reservation.getIdReservation());
+                }
+            }
+        }
+
+        return lignes.stream()
+                .map(this::toLigneReservationResponseDto)
+                .collect(Collectors.toList());
     }
 
 
@@ -1146,6 +1245,7 @@ public class LivraisonServiceImpl implements LivraisonServiceInterface {
         ligne.setStatutLivraisonLigne(StatutLivraison.RETOUR);
         ligne = ligneReservationRepo.save(ligne);
         ligne.getReservation().setStatutLivraisonRes(StatutLivraison.RETOUR);
+        reservationRepo.save(ligne.getReservation());
 
         log.info("Ligne #{} : {} → RETOUR (Produit: {})",
                 ligne.getIdLigneReservation(),
@@ -1394,7 +1494,7 @@ public class LivraisonServiceImpl implements LivraisonServiceInterface {
                         reservation.getReferenceReservation());
                 try {
                     factureServiceImpl.genererOuMettreAJourFacture(
-                            reservation.getIdReservation(),
+                           reservation.getIdReservation(),
                             TypeFacture.FINALE,
                             username
                     );
@@ -1459,6 +1559,67 @@ public class LivraisonServiceImpl implements LivraisonServiceInterface {
         // ============================================
 
         return toLigneReservationResponseDto(ligne);
+    }
+
+    @Override
+    @Transactional
+    public LivraisonResponseDto marquerLivraisonEnRetour(Long idLivraison, String username) {
+        log.info("Début du retour global pour la livraison ID {}", idLivraison);
+
+        Livraison livraison = livraisonRepo.findById(idLivraison)
+                .orElseThrow(() -> new CustomException("Livraison introuvable avec ID: " + idLivraison));
+
+        if (livraison.getStatutLivraison() != StatutLivraison.LIVREE
+                && livraison.getStatutLivraison() != StatutLivraison.RETOUR_PARTIEL) {
+            throw new CustomException(
+                    "Impossible de démarrer le retour. Statut actuel: " + livraison.getStatutLivraison()
+            );
+        }
+
+        List<LigneReservation> lignes = ligneReservationRepo.findByLivraison_IdLivraison(idLivraison);
+        List<Long> idsLignesLivrees = lignes.stream()
+                .filter(l -> l.getStatutLivraisonLigne() == StatutLivraison.LIVREE)
+                .map(LigneReservation::getIdLigneReservation)
+                .toList();
+
+        if (idsLignesLivrees.isEmpty()) {
+            throw new CustomException("Aucune ligne livrée à passer en retour pour cette livraison.");
+        }
+
+        for (Long idLigne : idsLignesLivrees) {
+            marquerLigneEnRetour(idLigne, username);
+        }
+
+        Livraison livraisonMaj = livraisonRepo.findById(idLivraison)
+                .orElseThrow(() -> new CustomException("Livraison introuvable après mise à jour"));
+
+        return toDto(livraisonMaj);
+    }
+
+    @Override
+    @Transactional
+    public List<LigneReservationResponseDto> marquerPlusieursLignesEnRetour(List<Long> idLignes, String username) {
+        if (idLignes == null || idLignes.isEmpty()) {
+            throw new CustomException("Aucune ligne sélectionnée pour le retour.");
+        }
+        List<LigneReservationResponseDto> resultat = new ArrayList<>();
+        for (Long idLigne : idLignes) {
+            resultat.add(marquerLigneEnRetour(idLigne, username));
+        }
+        return resultat;
+    }
+
+    @Override
+    @Transactional
+    public List<LigneReservationResponseDto> marquerPlusieursLignesRetournees(List<Long> idLignes, String username) {
+        if (idLignes == null || idLignes.isEmpty()) {
+            throw new CustomException("Aucune ligne sélectionnée pour la confirmation du retour.");
+        }
+        List<LigneReservationResponseDto> resultat = new ArrayList<>();
+        for (Long idLigne : idLignes) {
+            resultat.add(marquerLigneRetournee(idLigne, username));
+        }
+        return resultat;
     }
 
     // ============================================

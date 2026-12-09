@@ -54,7 +54,7 @@ public class UtilisateurInscriptionDto {
     @Email(message = "Format d'email invalide")
     @Size(max = 100, message = "L'email ne peut pas dépasser 100 caractères")
     @Pattern(
-            regexp = "^[a-z0-9._%+-]+@[a-z0-9.-]+\\.[a-z]{2,}$",
+            regexp = "^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$",
             message = "Format d'email invalide"
     )
     @Schema(

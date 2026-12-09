@@ -273,6 +273,20 @@ public class LivraisonController {
         return ResponseEntity.ok(livraison);
     }
 
+    @PatchMapping("/lignes/livrees")
+    @PreAuthorize("hasAnyRole('ADMIN', 'MANAGER', 'EMPLOYE')")
+    @Operation(
+            summary = "Marquer plusieurs lignes comme livrées",
+            description = "Marque un lot de lignes sélectionnées comme livrées en une seule transaction"
+    )
+    public ResponseEntity<List<LigneReservationResponseDto>> marquerPlusieursLignesLivrees(
+            @RequestBody List<Long> idLignes) {
+        log.info("Marquage groupé de {} ligne(s) comme LIVREE", idLignes != null ? idLignes.size() : 0);
+        String username = authenticationFacade.getAuthentication().getName();
+        List<LigneReservationResponseDto> lignes = livraisonService.marquerPlusieursLignesLivrees(idLignes, username);
+        return ResponseEntity.ok(lignes);
+    }
+
     /**
      * Marquer une ligne de réservation spécifique comme "Livrée"
      * Utilisé depuis le détail de livraison pour confirmer la livraison ligne par ligne
@@ -471,5 +485,43 @@ public class LivraisonController {
         LigneReservationResponseDto ligne = livraisonService.marquerLigneRetournee(idLigne, username);
 
         return ResponseEntity.ok(ligne);
+    }
+
+    @PatchMapping("/{id}/en-retour")
+    @PreAuthorize("hasAnyRole('ADMIN', 'MANAGER', 'EMPLOYE')")
+    @Operation(
+            summary = "Commencer le retour d'une livraison",
+            description = "Passe toutes les lignes livrées de la livraison au statut RETOUR"
+    )
+    public ResponseEntity<LivraisonResponseDto> marquerLivraisonEnRetour(@PathVariable Long id) {
+        log.info("Démarrage du retour global de la livraison ID {}", id);
+        String username = authenticationFacade.getAuthentication().getName();
+        return ResponseEntity.ok(livraisonService.marquerLivraisonEnRetour(id, username));
+    }
+
+    @PatchMapping("/lignes/en-retour")
+    @PreAuthorize("hasAnyRole('ADMIN', 'MANAGER', 'EMPLOYE')")
+    @Operation(
+            summary = "Marquer plusieurs lignes en retour",
+            description = "Passe un lot de lignes sélectionnées au statut RETOUR"
+    )
+    public ResponseEntity<List<LigneReservationResponseDto>> marquerPlusieursLignesEnRetour(
+            @RequestBody List<Long> idLignes) {
+        log.info("Marquage groupé de {} ligne(s) en RETOUR", idLignes != null ? idLignes.size() : 0);
+        String username = authenticationFacade.getAuthentication().getName();
+        return ResponseEntity.ok(livraisonService.marquerPlusieursLignesEnRetour(idLignes, username));
+    }
+
+    @PatchMapping("/lignes/retournees")
+    @PreAuthorize("hasAnyRole('ADMIN', 'MANAGER', 'EMPLOYE')")
+    @Operation(
+            summary = "Confirmer le retour au stock de plusieurs lignes",
+            description = "Valide le retour d'un lot de lignes sélectionnées et réintègre le stock"
+    )
+    public ResponseEntity<List<LigneReservationResponseDto>> marquerPlusieursLignesRetournees(
+            @RequestBody List<Long> idLignes) {
+        log.info("Confirmation groupée du retour de {} ligne(s)", idLignes != null ? idLignes.size() : 0);
+        String username = authenticationFacade.getAuthentication().getName();
+        return ResponseEntity.ok(livraisonService.marquerPlusieursLignesRetournees(idLignes, username));
     }
 }
