@@ -454,40 +454,40 @@ public class ProduitServiceImpl implements ProduitServiceInterface {
         log.info("Calcul quantité disponible produit ID: {} du {} au {}",
                 idProduit, dateDebut, dateFin);
 
-        // Vérifier que le produit existe
         Produit produit = produitRepository.findById(idProduit)
                 .orElseThrow(() -> new CustomException(
                         "Produit avec ID " + idProduit + " introuvable"));
-        Integer quantiteDispo = null ;
 
-        // Vérifier que c'est un produit de quantité
+        Integer quantiteDispo;
         if (produit.getTypeProduit() == TypeProduit.AVEC_REFERENCE) {
-
             quantiteDispo = instanceProduitRepository.countInstancesDisponiblesSurPeriode(
                     idProduit,
                     dateDebut,
                     dateFin
             );
-
-        }else {
-
-            // Vérification quantité disponible sur une période donnée
-             quantiteDispo = produitRepository.calculerQuantiteDisponibleSurPeriode(
+        } else {
+            Integer dispoTheorique = produitRepository.calculerQuantiteDisponibleSurPeriode(
                     idProduit,
                     dateDebut,
                     dateFin
             );
-        }
-        // Gérer le cas où il n'y a aucune réservation
-        if (quantiteDispo == null) {
-            quantiteDispo = produit.getQuantiteDisponible();
+            if (dispoTheorique == null) {
+                dispoTheorique = produit.getQuantiteInitial() != null
+                        ? produit.getQuantiteInitial()
+                        : produit.getQuantiteDisponible();
+            }
+            if (!dateDebut.isAfter(LocalDate.now())) {
+                quantiteDispo = Math.max(0, Math.min(dispoTheorique, produit.getQuantiteDisponible()));
+            } else {
+                quantiteDispo = Math.max(0, dispoTheorique);
+            }
         }
 
-        log.info("Quantité disponible calculée: {} (stock total: {})",
-                quantiteDispo, produit.getQuantiteDisponible());
-
+        log.info("Quantité disponible calculée: {} (stock physique dépôt: {}, parc initial: {})",
+                quantiteDispo, produit.getQuantiteDisponible(), produit.getQuantiteInitial());
         return quantiteDispo;
     }
+
 
     @Override
     @Transactional(readOnly = true)
@@ -496,44 +496,15 @@ public class ProduitServiceImpl implements ProduitServiceInterface {
             Integer quantiteDemandee,
             LocalDate dateDebut,
             LocalDate dateFin) {
-
-        log.info("vérification disponibilité produit ID: {}, quantité: {}, période: {} -> {}",
+        log.info("Vérification disponibilité produit ID: {}, quantité: {}, période: {} -> {}",
                 idProduit, quantiteDemandee, dateDebut, dateFin);
 
-        // Vérifier que le produit existe
-        Produit produit = produitRepository.findById(idProduit)
-                .orElseThrow(() -> new CustomException(
-                        "Produit avec ID " + idProduit + " introuvable"));
-
-        // Vérifier que c'est un produit de quantité
-        if (produit.getTypeProduit() != TypeProduit.EN_QUANTITE) {
-
-           int qteInstanceDispo = instanceProduitRepository.countInstancesDisponiblesSurPeriode(
-                    idProduit,
-                    dateDebut,
-                    dateFin
-            );
-
-            return qteInstanceDispo >= quantiteDemandee;
-        }
-
-        // vérifie la disponibilité du produit dans une période donnée
-        Boolean disponible = produitRepository.estDisponibleSurPeriode(
-                idProduit,
-                quantiteDemandee,
-                dateDebut,
-                dateFin
-        );
-
-        if (disponible == null) {
-            // Aucune réservation, vérifier contre le stock total
-            disponible = produit.getQuantiteDisponible() >= quantiteDemandee;
-        }
+        Integer quantiteDispo = calculerQuantiteDisponibleSurPeriode(idProduit, dateDebut, dateFin);
+        boolean disponible = quantiteDemandee != null && quantiteDemandee > 0 && quantiteDispo >= quantiteDemandee;
 
         if (disponible) {
-            log.info("Disponible: {} unités demandées", quantiteDemandee);
+            log.info("Disponible: {} unités demandées ({} disponibles)", quantiteDemandee, quantiteDispo);
         } else {
-            Integer quantiteDispo = calculerQuantiteDisponibleSurPeriode(idProduit, dateDebut, dateFin);
             log.warn("Indisponible: {} demandées, {} disponibles", quantiteDemandee, quantiteDispo);
         }
 
@@ -676,7 +647,9 @@ public class ProduitServiceImpl implements ProduitServiceInterface {
         return stats;
     }
 
+
     @Override
+    @Transactional(readOnly = true)
     public List<ProduitDisponibiliteDto> getProduitsAvecDisponibilitePourPeriode(
             LocalDate dateDebut, LocalDate dateFin) {
 
@@ -691,10 +664,8 @@ public class ProduitServiceImpl implements ProduitServiceInterface {
             dto.setCodeProduit(produit.getCodeProduit());
             dto.setNomProduit(produit.getNomProduit());
             dto.setTypeProduit(produit.getTypeProduit());
-            dto.setQuantiteTotale(produit.getQuantiteDisponible());
 
             if (produit.getTypeProduit() == TypeProduit.EN_QUANTITE) {
-                // Calculer quantité réservée sur la période
                 Integer quantiteReservee = ligneReservationRepository
                         .calculerQuantiteReserveePourPeriode(
                                 produit.getIdProduit(),
@@ -704,11 +675,18 @@ public class ProduitServiceImpl implements ProduitServiceInterface {
 
                 if (quantiteReservee == null) quantiteReservee = 0;
 
-                dto.setQuantiteReservee(quantiteReservee);
-                dto.setQuantiteDisponible(produit.getQuantiteDisponible() - quantiteReservee);
+                int totalParc = produit.getQuantiteInitial() != null
+                        ? produit.getQuantiteInitial()
+                        : produit.getQuantiteDisponible();
+                int dispoTheorique = Math.max(0, totalParc - quantiteReservee);
+                int dispoReelle = !dateDebut.isAfter(LocalDate.now())
+                        ? Math.min(dispoTheorique, produit.getQuantiteDisponible())
+                        : dispoTheorique;
 
+                dto.setQuantiteTotale(totalParc);
+                dto.setQuantiteReservee(quantiteReservee);
+                dto.setQuantiteDisponible(dispoReelle);
             } else {
-                // Pour produits AVEC_REFERENCE
                 Long totalInstances = instanceProduitRepository
                         .countByProduit_IdProduit(produit.getIdProduit());
 
@@ -730,7 +708,6 @@ public class ProduitServiceImpl implements ProduitServiceInterface {
 
                 dto.setQuantiteTotale(totalInstances.intValue());
                 dto.setQuantiteReservee(instancesReservees.intValue());
-              //  dto.setQuantiteDisponible(totalInstances.intValue() - instancesReservees.intValue());
                 dto.setQuantiteDisponible(instancesReellementDispos);
             }
 
@@ -746,7 +723,7 @@ public class ProduitServiceImpl implements ProduitServiceInterface {
 
     @Override
     public ProduitResponseDto ajouterStock(Long id, Integer quantite, String motif, String username) {
-        log.info(" Ajout de stock: produit ID={}, quantité={}, par {}", id, quantite, username);
+        log.info("Ajout de stock: produit ID={}, quantité={}, par {}", id, quantite, username);
 
         Produit produit = produitRepository.findById(id)
                 .orElseThrow(() -> new CustomException(
@@ -762,8 +739,9 @@ public class ProduitServiceImpl implements ProduitServiceInterface {
         Integer quantiteApres = quantiteAvant + quantite;
 
         produit.setQuantiteDisponible(quantiteApres);
+        int initialActuel = produit.getQuantiteInitial() != null ? produit.getQuantiteInitial() : quantiteAvant;
+        produit.setQuantiteInitial(initialActuel + quantite);
 
-        // Enregistrer le mouvement
         enregistrerMouvement(
                 produit,
                 TypeMouvement.ENTREE_STOCK,
@@ -776,7 +754,6 @@ public class ProduitServiceImpl implements ProduitServiceInterface {
         );
 
         produit = produitRepository.save(produit);
-
         log.info("Stock ajouté: {} -> {} (Code: {})",
                 quantiteAvant, quantiteApres, produit.getCodeProduit());
 
@@ -797,7 +774,6 @@ public class ProduitServiceImpl implements ProduitServiceInterface {
         }
 
         Integer quantiteAvant = produit.getQuantiteDisponible();
-
         if (quantiteAvant < quantite) {
             throw new CustomException(
                     "Stock insuffisant: " + quantiteAvant + " disponibles, " + quantite + " demandés");
@@ -805,8 +781,9 @@ public class ProduitServiceImpl implements ProduitServiceInterface {
 
         Integer quantiteApres = quantiteAvant - quantite;
         produit.setQuantiteDisponible(quantiteApres);
+        int initialActuel = produit.getQuantiteInitial() != null ? produit.getQuantiteInitial() : quantiteAvant;
+        produit.setQuantiteInitial(Math.max(0, initialActuel - quantite));
 
-        // Enregistrer le mouvement
         enregistrerMouvement(
                 produit,
                 TypeMouvement.RETRAIT_STOCK,
@@ -819,7 +796,6 @@ public class ProduitServiceImpl implements ProduitServiceInterface {
         );
 
         produit = produitRepository.save(produit);
-
         log.info("Stock retiré: {} -> {} (Code: {})",
                 quantiteAvant, quantiteApres, produit.getCodeProduit());
 
@@ -840,7 +816,6 @@ public class ProduitServiceImpl implements ProduitServiceInterface {
                     "L'ajustement de stock n'est possible que pour les produits de type EN_QUANTITE");
         }
 
-        // Vérifier la quantité maximale réservée
         Integer quantiteMaxReservee = ligneReservationRepository
                 .findMaxQuantiteReserveeForProduit(id, LocalDate.now());
 
@@ -861,8 +836,9 @@ public class ProduitServiceImpl implements ProduitServiceInterface {
         int difference = nouvelleQuantite - quantiteAvant;
 
         produit.setQuantiteDisponible(nouvelleQuantite);
+        int initialActuel = produit.getQuantiteInitial() != null ? produit.getQuantiteInitial() : quantiteAvant;
+        produit.setQuantiteInitial(Math.max(0, initialActuel + difference));
 
-        // Enregistrer le mouvement
         TypeMouvement typeMouvement = difference > 0 ? TypeMouvement.AJOUT_STOCK : TypeMouvement.RETRAIT_STOCK;
 
         enregistrerMouvement(
@@ -877,7 +853,6 @@ public class ProduitServiceImpl implements ProduitServiceInterface {
         );
 
         produit = produitRepository.save(produit);
-
         log.info("Stock ajusté: {} -> {} (Δ={}, Code: {})",
                 quantiteAvant, nouvelleQuantite, difference, produit.getCodeProduit());
 
@@ -1079,32 +1054,6 @@ public class ProduitServiceImpl implements ProduitServiceInterface {
         log.debug("Mouvement enregistré: Type={}, Quantité={}, Motif={}",
                 typeMouvement, quantite, motif);
     }
-    /**
-     * Enregistre un mouvement de stock pour traçabilité
-     */
-    private void enregistrerMouvementInstance(Produit produit, TypeMouvement type,
-                                      int quantite, String motif, String username, InstanceProduit instanceProduit) {
-        Integer quantiteAvant = produit.getQuantiteDisponible();
-        Integer quantiteApres = quantiteAvant + quantite;
-
-        MouvementStock mouvement = new MouvementStock();
-        mouvement.setProduit(produit);
-        mouvement.setTypeMouvement(type);
-        mouvement.setQuantite(Math.abs(quantite));
-        mouvement.setQuantiteAvant(quantiteAvant);
-        mouvement.setQuantiteApres(quantiteApres);
-        mouvement.setMotif(motif);
-        mouvement.setEffectuePar(username);
-        mouvement.setDateMouvement(LocalDateTime.now());
-        mouvement.setCodeInstance(instanceProduit.getNumeroSerie());
-        mouvement.setIdInstance(instanceProduit.getIdInstance());
-
-        mouvementStockRepository.save(mouvement);
-
-        log.debug("Mouvement enregistré: {} - {} ({}→{})",
-                type, motif, quantiteAvant, quantiteApres);
-    }
-
 
     /**
      * Convertir une entité Produit en DTO

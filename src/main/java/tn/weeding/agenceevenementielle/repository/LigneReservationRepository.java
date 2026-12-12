@@ -210,7 +210,7 @@ public interface LigneReservationRepository extends JpaRepository<LigneReservati
      * Calculer la quantité réservée pour un produit sur une période donnée
      */
     @Query("""
-    SELECT COALESCE(MAX(lr.quantite), 0)
+    SELECT COALESCE(SUM (lr.quantite), 0)
     FROM LigneReservation lr
     WHERE lr.produit.idProduit = :idProduit
     AND lr.reservation.statutReservation IN (tn.weeding.agenceevenementielle.entities.enums.StatutReservation.CONFIRME)

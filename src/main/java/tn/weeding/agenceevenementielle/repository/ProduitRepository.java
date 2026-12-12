@@ -86,16 +86,15 @@ public interface ProduitRepository extends JpaRepository<Produit, Long> {
      * @param dateFin Date de fin de la période souhaitée
      * @return Quantité réellement disponible sur cette période
      */
-    @Query("SELECT (p.quantiteDisponible - COALESCE(SUM(lr.quantite), 0)) " +
+    @Query("SELECT (p.quantiteInitial - COALESCE(SUM(lr.quantite), 0)) " +
             "FROM Produit p " +
             "LEFT JOIN LigneReservation lr ON lr.produit.idProduit = p.idProduit " +
+            "     AND lr.dateDebut <= :dateFin " +
+            "     AND lr.dateFin >= :dateDebut " +
+            "     AND lr.reservation.statutReservation = 'CONFIRME' " +
             "WHERE p.idProduit = :idProduit " +
             "AND p.typeProduit = tn.weeding.agenceevenementielle.entities.enums.TypeProduit.EN_QUANTITE " +
-            "AND (lr IS NULL OR " +
-            "     (lr.dateDebut <= :dateFin " +
-            "      AND lr.dateFin >= :dateDebut " +
-            "      AND lr.reservation.statutReservation = 'CONFIRME')) " +
-            "GROUP BY p.idProduit, p.quantiteDisponible")
+            "GROUP BY p.idProduit, p.quantiteInitial")
     Integer calculerQuantiteDisponibleSurPeriode(
             @Param("idProduit") Long idProduit,
             @Param("dateDebut") LocalDate dateDebut,
@@ -115,17 +114,16 @@ public interface ProduitRepository extends JpaRepository<Produit, Long> {
      */
     @Query("SELECT CASE WHEN " +
             "(p.statutProduit = tn.weeding.agenceevenementielle.entities.enums.StatutProduit.ACTIF " +
-            " AND (p.quantiteDisponible - COALESCE(SUM(lr.quantite), 0)) >= :quantiteDemandee) " +
+            " AND (p.quantiteInitial - COALESCE(SUM(lr.quantite), 0)) >= :quantiteDemandee) " +
             "THEN true ELSE false END " +
             "FROM Produit p " +
             "LEFT JOIN LigneReservation lr ON lr.produit.idProduit = p.idProduit " +
+            "     AND lr.dateDebut <= :dateFin " +
+            "     AND lr.dateFin >= :dateDebut " +
+            "     AND lr.reservation.statutReservation = 'CONFIRME' " +
             "WHERE p.idProduit = :idProduit " +
             "AND p.typeProduit = tn.weeding.agenceevenementielle.entities.enums.TypeProduit.EN_QUANTITE " +
-            "AND (lr IS NULL OR " +
-            "     (lr.dateDebut <= :dateFin " +
-            "      AND lr.dateFin >= :dateDebut " +
-            "      AND lr.reservation.statutReservation = 'CONFIRME')) " +
-            "GROUP BY p.idProduit, p.quantiteDisponible, p.statutProduit")
+            "GROUP BY p.idProduit, p.quantiteInitial, p.statutProduit")
     Boolean estDisponibleSurPeriode(
             @Param("idProduit") Long idProduit,
             @Param("quantiteDemandee") Integer quantiteDemandee,
@@ -146,24 +144,33 @@ public interface ProduitRepository extends JpaRepository<Produit, Long> {
             "WHERE p.statutProduit = tn.weeding.agenceevenementielle.entities.enums.StatutProduit.ACTIF " +
             "AND (" +
             "  (p.typeProduit = tn.weeding.agenceevenementielle.entities.enums.TypeProduit.EN_QUANTITE AND " +
-            "   (p.quantiteDisponible - COALESCE((SELECT SUM(lr2.quantite) FROM LigneReservation lr2 " +
+            "   (p.quantiteInitial - COALESCE((SELECT SUM(lr2.quantite) FROM LigneReservation lr2 " +
             "      WHERE lr2.produit.idProduit = p.idProduit " +
             "      AND lr2.dateDebut <= :dateFin " +
             "      AND lr2.dateFin >= :dateDebut " +
             "      AND lr2.reservation.statutReservation = 'CONFIRME'), 0)) > 0) " +
             "  OR " +
             "  (p.typeProduit = tn.weeding.agenceevenementielle.entities.enums.TypeProduit.AVEC_REFERENCE AND " +
-            "   EXISTS (SELECT i FROM InstanceProduit i " +
-            "      WHERE i.produit.idProduit = p.idProduit " +
-            "      AND i.statut NOT IN (tn.weeding.agenceevenementielle.entities.enums.StatutInstance.HORS_SERVICE, " +
-            "                           tn.weeding.agenceevenementielle.entities.enums.StatutInstance.EN_MAINTENANCE, " +
-            "                           tn.weeding.agenceevenementielle.entities.enums.StatutInstance.PERDU, " +
-            "                           tn.weeding.agenceevenementielle.entities.enums.StatutInstance.EN_PANNE) " +
-            "      AND NOT EXISTS (SELECT lr3 FROM LigneReservation lr3 " +
-            "         WHERE i MEMBER OF lr3.instancesReservees " +
-            "         AND lr3.dateDebut <= :dateFin " +
-            "         AND lr3.dateFin >= :dateDebut " +
-            "         AND lr3.reservation.statutReservation = 'CONFIRME')))" +
+            "   EXISTS (" +
+            "     SELECT i FROM InstanceProduit i " +
+            "     WHERE i.produit.idProduit = p.idProduit " +
+            "     AND i.statut NOT IN (tn.weeding.agenceevenementielle.entities.enums.StatutInstance.HORS_SERVICE, " +
+            "                          tn.weeding.agenceevenementielle.entities.enums.StatutInstance.EN_MAINTENANCE, " +
+            "                          tn.weeding.agenceevenementielle.entities.enums.StatutInstance.PERDU, " +
+            "                          tn.weeding.agenceevenementielle.entities.enums.StatutInstance.EN_PANNE) " +
+            "     AND NOT (:dateDebut <= CURRENT_DATE AND i.statut IN (" +
+            "                          tn.weeding.agenceevenementielle.entities.enums.StatutInstance.EN_ATTENTE, " +
+            "                          tn.weeding.agenceevenementielle.entities.enums.StatutInstance.EN_LIVRAISON, " +
+            "                          tn.weeding.agenceevenementielle.entities.enums.StatutInstance.EN_UTILISATION, " +
+            "                          tn.weeding.agenceevenementielle.entities.enums.StatutInstance.EN_RETOUR)) " +
+            "     AND NOT EXISTS (" +
+            "       SELECT lr3 FROM LigneReservation lr3 " +
+            "       WHERE i MEMBER OF lr3.instancesReservees " +
+            "       AND lr3.dateDebut <= :dateFin " +
+            "       AND lr3.dateFin >= :dateDebut " +
+            "       AND lr3.reservation.statutReservation = 'CONFIRME'" +
+            "     )" +
+            "   ))" +
             ")")
     List<Produit> findProduitsDisponiblesSurPeriode(
             @Param("dateDebut") LocalDate dateDebut,
@@ -263,24 +270,33 @@ public interface ProduitRepository extends JpaRepository<Produit, Long> {
             "AND (:maxPrix IS NULL OR p.prixUnitaire <= :maxPrix) " +
             "AND (" +
             "  (p.typeProduit = tn.weeding.agenceevenementielle.entities.enums.TypeProduit.EN_QUANTITE AND " +
-            "   (p.quantiteDisponible - COALESCE((SELECT SUM(lr2.quantite) FROM LigneReservation lr2 " +
+            "   (p.quantiteInitial - COALESCE((SELECT SUM(lr2.quantite) FROM LigneReservation lr2 " +
             "      WHERE lr2.produit.idProduit = p.idProduit " +
             "      AND lr2.dateDebut <= :dateFin " +
             "      AND lr2.dateFin >= :dateDebut " +
             "      AND lr2.reservation.statutReservation = 'CONFIRME'), 0)) > 0) " +
             "  OR " +
             "  (p.typeProduit = tn.weeding.agenceevenementielle.entities.enums.TypeProduit.AVEC_REFERENCE AND " +
-            "   EXISTS (SELECT i FROM InstanceProduit i " +
-            "      WHERE i.produit.idProduit = p.idProduit " +
-            "      AND i.statut NOT IN (tn.weeding.agenceevenementielle.entities.enums.StatutInstance.HORS_SERVICE, " +
-            "                           tn.weeding.agenceevenementielle.entities.enums.StatutInstance.EN_MAINTENANCE, " +
-            "                           tn.weeding.agenceevenementielle.entities.enums.StatutInstance.PERDU, " +
-            "                           tn.weeding.agenceevenementielle.entities.enums.StatutInstance.EN_PANNE) " +
-            "      AND NOT EXISTS (SELECT lr3 FROM LigneReservation lr3 " +
-            "         WHERE i MEMBER OF lr3.instancesReservees " +
-            "         AND lr3.dateDebut <= :dateFin " +
-            "         AND lr3.dateFin >= :dateDebut " +
-            "         AND lr3.reservation.statutReservation = 'CONFIRME')))" +
+            "   EXISTS (" +
+            "     SELECT i FROM InstanceProduit i " +
+            "     WHERE i.produit.idProduit = p.idProduit " +
+            "     AND i.statut NOT IN (tn.weeding.agenceevenementielle.entities.enums.StatutInstance.HORS_SERVICE, " +
+            "                          tn.weeding.agenceevenementielle.entities.enums.StatutInstance.EN_MAINTENANCE, " +
+            "                          tn.weeding.agenceevenementielle.entities.enums.StatutInstance.PERDU, " +
+            "                          tn.weeding.agenceevenementielle.entities.enums.StatutInstance.EN_PANNE) " +
+            "     AND NOT (:dateDebut <= CURRENT_DATE AND i.statut IN (" +
+            "                          tn.weeding.agenceevenementielle.entities.enums.StatutInstance.EN_ATTENTE, " +
+            "                          tn.weeding.agenceevenementielle.entities.enums.StatutInstance.EN_LIVRAISON, " +
+            "                          tn.weeding.agenceevenementielle.entities.enums.StatutInstance.EN_UTILISATION, " +
+            "                          tn.weeding.agenceevenementielle.entities.enums.StatutInstance.EN_RETOUR)) " +
+            "     AND NOT EXISTS (" +
+            "       SELECT lr3 FROM LigneReservation lr3 " +
+            "       WHERE i MEMBER OF lr3.instancesReservees " +
+            "       AND lr3.dateDebut <= :dateFin " +
+            "       AND lr3.dateFin >= :dateDebut " +
+            "       AND lr3.reservation.statutReservation = 'CONFIRME'" +
+            "     )" +
+            "   ))" +
             ")")
     List<Produit> searchProduitsAvecPeriode(
             @Param("categorie") Categorie categorie,
@@ -290,7 +306,6 @@ public interface ProduitRepository extends JpaRepository<Produit, Long> {
             @Param("dateDebut") LocalDate dateDebut,
             @Param("dateFin") LocalDate dateFin
     );
-
 
     // 1. Catalogue complet (tous les produits ACTIF, quelle que soit leur dispo sur la période)
     List<Produit> findByStatutProduit(StatutProduit statutProduit);

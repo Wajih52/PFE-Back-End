@@ -33,11 +33,12 @@ public class LigneReservationServiceImpl implements LigneReservationServiceInter
     private final InstanceProduitRepository instanceProduitRepo;
     private final InstanceProduitServiceInterface instanceProduitService;
     private final InstanceProduitServiceImpl instanceProduitServiceImpl;
-    private final MontantReservationCalculService montantCalculService ;
+    private final MontantReservationCalculService montantCalculService;
     private final ProduitServiceInterface produitService;
     private final MouvementStockRepository mouvementStockRepo;
-    private final FactureRepository factureRepository;
     private final FactureServiceInterface factureService;
+    private final UtilisateurRepository utilisateurRepo;
+    private final UtilisateurRoleRepository utilisateurRoleRepo;
 
     // ============================================
     // CRÉATION ET AJOUT DE LIGNES
@@ -45,7 +46,7 @@ public class LigneReservationServiceImpl implements LigneReservationServiceInter
 
     /**
      * Créer une nouvelle ligne de réservation
-     * Vérifie la disponibilité et affecte automatiquement les instances si PRODUIT DE Réference
+     * Vérifie la disponibilité et affecte automatiquement les instances si PRODUIT AVEC RÉFÉRENCE
      */
     @Override
     public LigneReservationResponseDto creerLigneReservation(LigneReservationRequestDto dto, Long idReservation, String username) {
@@ -61,8 +62,10 @@ public class LigneReservationServiceImpl implements LigneReservationServiceInter
                 .orElseThrow(() -> new CustomException(
                         "Produit avec ID " + dto.getIdProduit() + " introuvable"));
 
-        if(reservation.getStatutLivraisonRes().equals(StatutLivraison.EN_COURS)){
-            throw new CustomException("Reservation Déjà en cours de Préparation , veuillez contacter l'administration");
+        verifierDroitModificationLigne(reservation, null, dto.getDateDebut(), username);
+
+        if (reservation.getStatutLivraisonRes().equals(StatutLivraison.EN_COURS)) {
+            throw new CustomException("Réservation déjà en cours de préparation, veuillez contacter l'administration");
         }
 
         // Vérifier la disponibilité
@@ -78,9 +81,9 @@ public class LigneReservationServiceImpl implements LigneReservationServiceInter
         ligne.setDateFin(dto.getDateFin());
         ligne.setObservations(dto.getObservations());
 
-        if(dto.getDateDebut().isEqual(LocalDate.now())) {
+        if (dto.getDateDebut().isEqual(LocalDate.now())) {
             ligne.setStatutLivraisonLigne(StatutLivraison.EN_ATTENTE);
-        }else{
+        } else {
             ligne.setStatutLivraisonLigne(StatutLivraison.NOT_TODAY);
         }
 
@@ -96,35 +99,25 @@ public class LigneReservationServiceImpl implements LigneReservationServiceInter
         // Recalculer la période globale de la réservation (min dateDebut / max dateFin)
         recalculerDatesReservation(reservation);
 
-        //  Recalculer le montant total
+        // Recalculer le montant total
         double ancienMontant = reservation.getMontantTotal() != null ? reservation.getMontantTotal() : 0.0;
         double nouveauMontant = montantCalculService.recalculerEtMettreAJourMontantTotal(reservation);
         verifierEtSynchroniserPaiement(reservation, nouveauMontant);
         reservationRepo.save(reservation);
 
-        log.info("Montant recalculé aprés Ajout nouvelle ligne: {}DT → {}DT (différence: {}DT)",
+        log.info("Montant recalculé après ajout nouvelle ligne: {}DT → {}DT (différence: {}DT)",
                 ancienMontant, nouveauMontant, nouveauMontant - ancienMontant);
 
+        int stockActuel = produit.getQuantiteDisponible() != null ? produit.getQuantiteDisponible() : 0;
 
         // Gérer le stock selon le type de produit
+        // Le stock global au dépôt ne diminue qu'au lancement de la livraison (EN_COURS).
         if (produit.getTypeProduit() == TypeProduit.AVEC_REFERENCE) {
-            // Affecter automatiquement les instances disponibles
             affecterInstancesAutomatiquement(ligne, produit, dto.getQuantite(), username);
-
-            // decrement le stock que lorsque la réservation est aujourd'hui
-        } else if(reservation.getStatutReservation().equals(StatutReservation.EN_ATTENTE)){
-            // Décrémenter le stock pour les produits quantitatifs
-            produit.setQuantiteDisponible(produit.getQuantiteDisponible() - dto.getQuantite());
-            produitRepo.save(produit);
-            log.info("Stock décrémenté: {} -> {} (Produit: {})",
-                    produit.getQuantiteDisponible() + dto.getQuantite(),
-                    produit.getQuantiteDisponible(),
-                    produit.getNomProduit());
         }
 
         // Enregistrer mouvement stock
         if (produit.getTypeProduit() == TypeProduit.AVEC_REFERENCE) {
-            // Pour produits avec référence: un mouvement par instance
             for (InstanceProduit instance : ligne.getInstancesReservees()) {
                 enregistrerMouvementInstance(
                         instance,
@@ -135,8 +128,7 @@ public class LigneReservationServiceImpl implements LigneReservationServiceInter
                         reservation
                 );
             }
-        } else if(reservation.getStatutReservation().equals(StatutReservation.EN_ATTENTE)){
-            // Pour produits quantitatifs: un seul mouvement
+        } else if (reservation.getStatutReservation() == StatutReservation.CONFIRME) {
             enregistrerMouvementStock(
                     produit,
                     dto.getQuantite(),
@@ -144,11 +136,12 @@ public class LigneReservationServiceImpl implements LigneReservationServiceInter
                     reservation,
                     "Ajout ligne à réservation " + reservation.getReferenceReservation() +
                             " (" + dto.getQuantite() + "x " + produit.getNomProduit() + ")",
-                    username
+                    username,
+                    stockActuel,
+                    stockActuel
             );
         }
 
-        // Régénérer automatiquement la facture (DEVIS / PRO_FORMA / FINALE)
         mettreAJourFactureSiNecessaire(reservation, username);
 
         return toDto(ligne);
@@ -227,7 +220,6 @@ public class LigneReservationServiceImpl implements LigneReservationServiceInter
     public List<LigneReservationResponseDto> getLignesReservationByReservation(Long idReservation) {
         log.info("Récupération des lignes de la réservation ID: {}", idReservation);
 
-        // Vérifier que la réservation existe
         if (!reservationRepo.existsById(idReservation)) {
             throw new ReservationException.ReservationNotFoundException(
                     "Réservation avec ID " + idReservation + " introuvable");
@@ -241,11 +233,11 @@ public class LigneReservationServiceImpl implements LigneReservationServiceInter
     }
 
     /**
-     *  Récupérer les lignes contenant un produit spécifique
+     * Récupérer les lignes contenant un produit spécifique
      */
     @Override
     public List<LigneReservationResponseDto> getLignesReservationByProduit(Long idProduit) {
-        log.info("📋 Recherche des lignes contenant le produit ID: {}", idProduit);
+        log.info("Recherche des lignes contenant le produit ID: {}", idProduit);
 
         List<LigneReservation> lignes = ligneReservationRepo.findByProduit_IdProduit(idProduit);
 
@@ -255,7 +247,7 @@ public class LigneReservationServiceImpl implements LigneReservationServiceInter
     }
 
     /**
-     *  Récupérer les lignes par statut de livraison
+     * Récupérer les lignes par statut de livraison
      */
     @Override
     public List<LigneReservationResponseDto> getLignesReservationByStatut(StatutLivraison statut) {
@@ -284,10 +276,10 @@ public class LigneReservationServiceImpl implements LigneReservationServiceInter
                 .orElseThrow(() -> new ReservationException.ReservationNotFoundException(
                         "Ligne de réservation avec ID " + id + " introuvable"));
 
-
         Reservation reservation = ligne.getReservation();
         Produit produit = ligne.getProduit();
 
+        verifierDroitModificationLigne(reservation, ligne, ligne.getDateDebut(), username);
 
         Integer ancienneQuantite = ligne.getQuantite();
         Integer nouvelleQuantite = dto.getQuantite();
@@ -297,51 +289,37 @@ public class LigneReservationServiceImpl implements LigneReservationServiceInter
         LocalDate nouvelleDateDebut = dto.getDateDebut();
         LocalDate nouvelleDateFin = dto.getDateFin();
 
-
-
-        // La réservation a-t-elle déjà commencé ?
-        boolean reservationCommencee = ligne.getStatutLivraisonLigne().equals(StatutLivraison.EN_ATTENTE)
-                || ligne.getDateDebut().isEqual(LocalDate.now());
-
         if (reservation.getStatutLivraisonRes() == StatutLivraison.LIVREE) {
             throw new CustomException(
-                    "Impossible de modifier une ligne d'une réservation Livrée . " +
+                    "Impossible de modifier une ligne d'une réservation livrée. " +
                             "Veuillez contacter l'administration."
             );
         }
+
         // ----------------------------------------------------
         // GESTION DU CHANGEMENT DE QUANTITÉ
-        // -------------------------------------------------------
+        // ----------------------------------------------------
         if (!ancienneQuantite.equals(nouvelleQuantite)) {
             log.info("Changement de quantité: {} -> {}", ancienneQuantite, nouvelleQuantite);
 
             if (produit.getTypeProduit() == TypeProduit.AVEC_REFERENCE) {
-                // Gérer les instances
                 gererChangementQuantiteAvecInstances(ligne, ancienneQuantite, nouvelleQuantite, username);
             } else {
-                // Gérer le stock quantitatif
+                // vérifier uniquement la disponibilité sur la période si la quantité augmente.
+                // le stock global ne change qu'au départ de la livraison (EN_COURS).
                 int difference = nouvelleQuantite - ancienneQuantite;
+                LocalDate debutVerification = dto.getDateDebut() != null ? dto.getDateDebut() : ligne.getDateDebut();
+                LocalDate finVerification = dto.getDateFin() != null ? dto.getDateFin() : ligne.getDateFin();
 
                 if (difference > 0) {
-                    // Augmentation: vérifier la disponibilité
-                    verifierDisponibilite(produit, difference, dto.getDateDebut(), dto.getDateFin());
-                    if(reservationCommencee) {
-                        produit.setQuantiteDisponible(produit.getQuantiteDisponible() - difference);
-                    }
-                } else {
-
-                    if(reservationCommencee) {
-                        // Diminution: libérer le stock
-                        produit.setQuantiteDisponible(produit.getQuantiteDisponible() + Math.abs(difference));
-                    }
+                    verifierDisponibilite(produit, difference, debutVerification, finVerification);
                 }
-                produitRepo.save(produit);
             }
         }
 
         // ---------------------------------------------------------------
-        //  GESTION DU CHANGEMENT DE DATES (POUR INSTANCES)
-        // --------------------------------------------------------------
+        // GESTION DU CHANGEMENT DE DATES (POUR INSTANCES)
+        // ---------------------------------------------------------------
         boolean datesOntChange = !ancienneDateDebut.equals(nouvelleDateDebut)
                 || !ancienneDateFin.equals(nouvelleDateFin);
 
@@ -349,7 +327,6 @@ public class LigneReservationServiceImpl implements LigneReservationServiceInter
             log.info("Changement de dates pour produit AVEC_REFERENCE: {} -> {} / {} -> {}",
                     ancienneDateDebut, nouvelleDateDebut, ancienneDateFin, nouvelleDateFin);
 
-            // Vérifier si les instances actuelles sont disponibles sur la nouvelle période
             boolean instancesDisponiblesSurNouvellePeriode = verifierDisponibiliteInstancesActuelles(
                     ligne,
                     nouvelleDateDebut,
@@ -358,21 +335,19 @@ public class LigneReservationServiceImpl implements LigneReservationServiceInter
             );
 
             if (!instancesDisponiblesSurNouvellePeriode) {
-                log.warn(" Les instances actuelles ne sont pas disponibles sur la nouvelle période");
-                log.info(" Réaffectation automatique de nouvelles instances disponibles...");
+                log.warn("Les instances actuelles ne sont pas disponibles sur la nouvelle période");
+                log.info("Réaffectation automatique de nouvelles instances disponibles...");
 
-                // Libérer les anciennes instances
                 Set<InstanceProduit> anciennesInstances = new HashSet<>(ligne.getInstancesReservees());
                 ligne.setInstancesReservees(new HashSet<>());
                 ligneReservationRepo.save(ligne);
 
                 log.info("{} anciennes instances libérées", anciennesInstances.size());
 
-                // Affecter de nouvelles instances disponibles sur la nouvelle période
                 affecterInstancesAutomatiquement(
                         ligne,
                         produit,
-                        nouvelleQuantite,  // Même quantité mais nouvelles instances
+                        nouvelleQuantite,
                         username
                 );
 
@@ -384,7 +359,7 @@ public class LigneReservationServiceImpl implements LigneReservationServiceInter
         }
 
         // ----------------------------------------------------------------
-        //  MISE À JOUR DES CHAMPS
+        // MISE À JOUR DES CHAMPS
         // ----------------------------------------------------------------
         ligne.setQuantite(nouvelleQuantite);
         ligne.setDateDebut(dto.getDateDebut());
@@ -398,15 +373,15 @@ public class LigneReservationServiceImpl implements LigneReservationServiceInter
         recalculerDatesReservation(reservation);
 
         // --------------------------------------------------------------
-        //  RECALCUL DU MONTANT TOTAL
-        //---------------------------------------------------------------
+        // RECALCUL DU MONTANT TOTAL
+        // --------------------------------------------------------------
         double ancienMontant = reservation.getMontantTotal() != null ? reservation.getMontantTotal() : 0.0;
         double nouveauMontant = montantCalculService.recalculerEtMettreAJourMontantTotal(reservation);
         verifierEtSynchroniserPaiement(reservation, nouveauMontant);
 
         reservationRepo.save(reservation);
 
-        log.info(" Montant recalculé aprés modification: {}DT → {}DT (différence: {}DT)",
+        log.info("Montant recalculé après modification: {}DT → {}DT (différence: {}DT)",
                 ancienMontant, nouveauMontant, nouveauMontant - ancienMontant);
 
         mettreAJourFactureSiNecessaire(reservation, username);
@@ -421,18 +396,15 @@ public class LigneReservationServiceImpl implements LigneReservationServiceInter
         int difference = nouvelleQte - ancienneQte;
 
         if (difference > 0) {
-            // Augmentation: affecter plus d'instances
             log.info("Affectation de {} instances supplémentaires", difference);
             affecterInstancesAutomatiquement(ligne, ligne.getProduit(), difference, username);
 
         } else if (difference < 0) {
-            // Diminution: libérer des instances
             int nombreALiberer = Math.abs(difference);
             log.info("Libération de {} instances", nombreALiberer);
 
             List<InstanceProduit> instancesActuelles = new ArrayList<>(ligne.getInstancesReservees());
 
-            // Libérer en priorité les instances nécessitant une maintenance prochaine
             List<InstanceProduit> instancesALiberer = instancesActuelles.stream()
                     .sorted(Comparator.comparing(
                             InstanceProduit::getDateProchaineMaintenance,
@@ -441,7 +413,6 @@ public class LigneReservationServiceImpl implements LigneReservationServiceInter
                     .limit(nombreALiberer)
                     .toList();
 
-            // Retirer les instances libérées
             instancesActuelles.removeAll(instancesALiberer);
             ligne.setInstancesReservees(new HashSet<>(instancesActuelles));
         }
@@ -451,16 +422,13 @@ public class LigneReservationServiceImpl implements LigneReservationServiceInter
      * Mettre à jour le statut de livraison d'une ligne
      */
     @Override
-    public LigneReservationResponseDto updateStatutLivraison(Long id, StatutLivraison nouveauStatut,String username) {
+    public LigneReservationResponseDto updateStatutLivraison(Long id, StatutLivraison nouveauStatut, String username) {
         log.info("Changement de statut de livraison pour la ligne ID: {} -> {}", id, nouveauStatut);
 
         LigneReservation ligne = ligneReservationRepo.findById(id)
                 .orElseThrow(() -> new ReservationException.ReservationNotFoundException(
                         "Ligne de réservation avec ID " + id + " introuvable"));
 
-
-
-        // Si passage à EN_LIVRAISON, mettre à jour le statut des instances
         if (nouveauStatut == StatutLivraison.EN_COURS && ligne.getInstancesReservees() != null) {
             for (InstanceProduit instance : ligne.getInstancesReservees()) {
                 instance.setStatut(StatutInstance.EN_LIVRAISON);
@@ -469,7 +437,6 @@ public class LigneReservationServiceImpl implements LigneReservationServiceInter
             log.info("{} instances passées en EN_LIVRAISON", ligne.getInstancesReservees().size());
         }
 
-        // Si passage à LIVRE, mettre à jour le statut des instances
         if (nouveauStatut == StatutLivraison.LIVREE && ligne.getInstancesReservees() != null) {
             for (InstanceProduit instance : ligne.getInstancesReservees()) {
                 instance.setStatut(StatutInstance.EN_UTILISATION);
@@ -478,10 +445,8 @@ public class LigneReservationServiceImpl implements LigneReservationServiceInter
             log.info("{} instances passées en EN_UTILISATION", ligne.getInstancesReservees().size());
         }
 
-// tracer TOUS les changements de statut
         switch (nouveauStatut) {
             case EN_ATTENTE:
-                // Pas de mouvement stock nécessaire (juste statut logistique)
                 log.info("Ligne en préparation");
                 break;
 
@@ -489,13 +454,11 @@ public class LigneReservationServiceImpl implements LigneReservationServiceInter
                 log.info("Livraison en cours vers le client");
 
                 if (ligne.getProduit().getTypeProduit() == TypeProduit.AVEC_REFERENCE) {
-                    // Instances passent en EN_LIVRAISON
                     if (ligne.getInstancesReservees() != null) {
                         for (InstanceProduit instance : ligne.getInstancesReservees()) {
                             instance.setStatut(StatutInstance.EN_LIVRAISON);
                             instanceProduitRepo.save(instance);
 
-                            // AJOUT: Enregistrer mouvement LIVRAISON
                             enregistrerMouvementInstance(
                                     instance,
                                     TypeMouvement.LIVRAISON,
@@ -507,20 +470,24 @@ public class LigneReservationServiceImpl implements LigneReservationServiceInter
                                     ligne.getReservation()
                             );
                         }
-                        log.info(" {} instances passées EN_LIVRAISON",
+                        log.info("{} instances passées EN_LIVRAISON",
                                 ligne.getInstancesReservees().size());
                     }
                 } else {
-                    // Pour produits quantitatifs: mouvement informatif
+                    int stockActuel = ligne.getProduit().getQuantiteDisponible() != null
+                            ? ligne.getProduit().getQuantiteDisponible() : 0;
                     enregistrerMouvementStock(
                             ligne.getProduit(),
                             ligne.getQuantite(),
                             TypeMouvement.LIVRAISON,
                             ligne.getReservation(),
-                            "Livraison physique de " + ligne.getQuantite() + "x " +
-                                    ligne.getProduit().getNomProduit() + " vers client - Réservation " +
-                                    ligne.getReservation().getReferenceReservation(),
-                            username
+                            "Livraison physique vers client - Réservation " +
+                                    ligne.getReservation().getReferenceReservation() +
+                                    (ligne.getLivraison() != null ?
+                                            " - Livraison " + ligne.getLivraison().getIdLivraison() : ""),
+                            username,
+                            stockActuel,
+                            stockActuel
                     );
                 }
                 break;
@@ -529,7 +496,6 @@ public class LigneReservationServiceImpl implements LigneReservationServiceInter
                 log.info("Ligne livrée et en utilisation chez le client");
 
                 if (ligne.getProduit().getTypeProduit() == TypeProduit.AVEC_REFERENCE) {
-                    // Instances passent en EN_UTILISATION
                     if (ligne.getInstancesReservees() != null) {
                         for (InstanceProduit instance : ligne.getInstancesReservees()) {
                             instance.setStatut(StatutInstance.EN_UTILISATION);
@@ -543,15 +509,11 @@ public class LigneReservationServiceImpl implements LigneReservationServiceInter
 
             case RETOUR:
                 log.info("Début du retour depuis le client");
-
                 if (ligne.getProduit().getTypeProduit() == TypeProduit.AVEC_REFERENCE) {
-                    // Instances passent en EN_RETOUR
                     if (ligne.getInstancesReservees() != null) {
                         for (InstanceProduit instance : ligne.getInstancesReservees()) {
                             instance.setStatut(StatutInstance.EN_RETOUR);
                             instanceProduitRepo.save(instance);
-
-                            // AJOUT: Enregistrer début du retour
                             enregistrerMouvementInstance(
                                     instance,
                                     TypeMouvement.RETOUR,
@@ -561,11 +523,12 @@ public class LigneReservationServiceImpl implements LigneReservationServiceInter
                                     ligne.getReservation()
                             );
                         }
-                        log.info(" {} instances EN_RETOUR",
+                        log.info("{} instances EN_RETOUR",
                                 ligne.getInstancesReservees().size());
                     }
                 } else {
-                    // Pour produits quantitatifs
+                    int stockActuel = ligne.getProduit().getQuantiteDisponible() != null
+                            ? ligne.getProduit().getQuantiteDisponible() : 0;
                     enregistrerMouvementStock(
                             ligne.getProduit(),
                             ligne.getQuantite(),
@@ -574,22 +537,20 @@ public class LigneReservationServiceImpl implements LigneReservationServiceInter
                             "Retour en cours de " + ligne.getQuantite() + "x " +
                                     ligne.getProduit().getNomProduit() + " depuis client - Réservation " +
                                     ligne.getReservation().getReferenceReservation(),
-                            username
+                            username,
+                            stockActuel,
+                            stockActuel
                     );
                 }
                 break;
 
             case RETOURNEE:
                 log.info("Retour validé, stock réintégré");
-
                 if (ligne.getProduit().getTypeProduit() == TypeProduit.AVEC_REFERENCE) {
-                    // Instances redeviennent DISPONIBLES
-                    if (ligne.getInstancesReservees() != null) {
+                    if (ligne.getInstancesReservees() != null && !ligne.getInstancesReservees().isEmpty()) {
                         for (InstanceProduit instance : ligne.getInstancesReservees()) {
                             instance.setStatut(StatutInstance.DISPONIBLE);
                             instanceProduitRepo.save(instance);
-
-                            //  Enregistrer fin du retour
                             enregistrerMouvementInstance(
                                     instance,
                                     TypeMouvement.RETOUR,
@@ -598,23 +559,17 @@ public class LigneReservationServiceImpl implements LigneReservationServiceInter
                                     username,
                                     ligne.getReservation()
                             );
+                            Integer quantiteAvantInst = ligne.getProduit().getQuantiteDisponible();
+                            ligne.getProduit().setQuantiteDisponible(quantiteAvantInst + 1);
+                            produitRepo.save(ligne.getProduit());
                         }
-
-                        // Libérer les instances de la ligne
                         ligne.getInstancesReservees().clear();
-
-                        log.info("{} instances libérées et DISPONIBLES",
-                                ligne.getQuantite());
                     }
                 } else {
-                    // Réintégrer le stock
                     Integer quantiteAvant = ligne.getProduit().getQuantiteDisponible();
                     Integer quantiteApres = quantiteAvant + ligne.getQuantite();
-
                     ligne.getProduit().setQuantiteDisponible(quantiteApres);
                     produitRepo.save(ligne.getProduit());
-
-                    // AJOUT: Enregistrer réintégration stock
                     enregistrerMouvementStock(
                             ligne.getProduit(),
                             ligne.getQuantite(),
@@ -623,9 +578,10 @@ public class LigneReservationServiceImpl implements LigneReservationServiceInter
                             "Retour validé, stock réintégré (" + quantiteAvant + "→" +
                                     quantiteApres + ") - Réservation " +
                                     ligne.getReservation().getReferenceReservation(),
-                            username
+                            username,
+                            quantiteAvant,
+                            quantiteApres
                     );
-
                     log.info("Stock réintégré: {} → {} (+{})",
                             quantiteAvant, quantiteApres, ligne.getQuantite());
                 }
@@ -647,93 +603,65 @@ public class LigneReservationServiceImpl implements LigneReservationServiceInter
 
     /**
      * Supprimer une ligne de réservation
-     * Libère automatiquement le stock et les instances
      */
     @Override
     @Transactional
     public void supprimerLigneReservation(Long id, String username) {
         log.info("Suppression de la ligne de réservation ID: {}", id);
-
         LigneReservation ligne = ligneReservationRepo.findById(id)
                 .orElseThrow(() -> new ReservationException.ReservationNotFoundException(
                         "Ligne de réservation avec ID " + id + " introuvable"));
         Reservation reservation = ligne.getReservation();
         Produit produit = ligne.getProduit();
-        LocalDate dateActuelle = LocalDate.now();
 
-        // VÉRIFICATION CRITIQUE : La réservation a-t-elle déjà commencé ?
-        boolean reservationCommencee = ligne.getDateDebut().isBefore(dateActuelle)
-                || ligne.getDateDebut().isEqual(dateActuelle);
+        verifierDroitModificationLigne(reservation, ligne, ligne.getDateDebut(), username);
 
         if (reservation.getStatutLivraisonRes() == StatutLivraison.LIVREE) {
             throw new CustomException(
-                    "Impossible de supprimer une ligne d'une réservation en cours. "
+                    "Impossible de supprimer une ligne d'une réservation livrée."
             );
         }
 
-        // Empêcher de vider complètement une réservation
         if (ligneReservationRepo.findByReservation_IdReservation(reservation.getIdReservation()).size() <= 1) {
             throw new CustomException(
                     "Impossible de supprimer le dernier produit de la réservation. Veuillez plutôt annuler la réservation."
             );
         }
 
-        //Copier les instances en mémoire AVANT la suppression de la ligne
         List<InstanceProduit> instancesDeLaLigne = new ArrayList<>();
         if (produit.getTypeProduit() == TypeProduit.AVEC_REFERENCE
                 && ligne.getInstancesReservees() != null) {
             instancesDeLaLigne.addAll(ligne.getInstancesReservees());
         }
 
-        if (reservation.getStatutReservation() == StatutReservation.EN_ATTENTE) {
-            log.warn("Suppression d'une ligne ACTIVE (dateDebut: {}, aujourd'hui: {})",
-                    ligne.getDateDebut(), dateActuelle);
+        int stockAvantSuppression = produit.getQuantiteDisponible() != null
+                ? produit.getQuantiteDisponible() : 0;
 
-            // 1- Libérer le stock/instances CAR ils sont déjà décrémentés
-            if (produit.getTypeProduit() == TypeProduit.EN_QUANTITE) {
-                // Libérer le stock
-                produit.setQuantiteDisponible(produit.getQuantiteDisponible() + ligne.getQuantite());
-                produitRepo.save(produit);
-                log.info(" Stock libéré: +{} pour {} (nouveau stock: {})",
-                        ligne.getQuantite(),
-                        produit.getNomProduit(),
-                        produit.getQuantiteDisponible());
-            } else {
-                // Libérer les instances
-                if (!instancesDeLaLigne.isEmpty()) {
-                    for (InstanceProduit instance : instancesDeLaLigne) {
-                        instance.setStatut(StatutInstance.DISPONIBLE);
-                        instanceProduitRepo.save(instance);
-                        produit.setQuantiteDisponible(produit.getQuantiteDisponible()+1);
-                    }
-                    log.info("{} instances libérees", instancesDeLaLigne.size());
-                    produitRepo.save(produit);
-                }
+        // Pour EN_QUANTITE : aucune modification de produit.quantiteDisponible
+        // (puisque ni le devis EN_ATTENTE ni la réservation CONFIRME n'ont décrémenté le stock physique).
+        if (reservation.getStatutReservation() == StatutReservation.EN_ATTENTE
+                && produit.getTypeProduit() == TypeProduit.AVEC_REFERENCE
+                && !instancesDeLaLigne.isEmpty()) {
+            for (InstanceProduit instance : instancesDeLaLigne) {
+                instance.setStatut(StatutInstance.DISPONIBLE);
+                instanceProduitRepo.save(instance);
+                produit.setQuantiteDisponible(produit.getQuantiteDisponible() + 1);
             }
-        } else {
-            log.info("ℹSuppression d'une ligne FUTURE (dateDebut: {}, aujourd'hui: {})",
-                    ligne.getDateDebut(), dateActuelle);
-            log.info("Stock/instances PAS touchés car la réservation n'a pas encore commencé");
-            // Pas de libération, car le stock n'a jamais été décrémenté
+            log.info("{} instances libérées", instancesDeLaLigne.size());
+            produitRepo.save(produit);
         }
 
+        int stockApresSuppression = produit.getQuantiteDisponible() != null
+                ? produit.getQuantiteDisponible() : 0;
 
-
-        // Garder le Set en mémoire cohérent avec la base
         if (reservation.getLigneReservations() != null) {
             reservation.getLigneReservations().remove(ligne);
         }
-
-        // Supprimer la ligne
         ligneReservationRepo.delete(ligne);
         ligneReservationRepo.flush();
         log.info("Ligne supprimée avec succès");
 
-
-        // Recalculer la période globale de la réservation (min dateDebut / max dateFin)
         recalculerDatesReservation(reservation);
-
-        // 3- Recalculer le montant total
         double ancienMontant = reservation.getMontantTotal() != null ? reservation.getMontantTotal() : 0.0;
         double nouveauMontant = montantCalculService.recalculerEtMettreAJourMontantTotal(reservation);
         verifierEtSynchroniserPaiement(reservation, nouveauMontant);
@@ -742,24 +670,23 @@ public class LigneReservationServiceImpl implements LigneReservationServiceInter
         log.info("Montant recalculé: {}DT → {}DT (différence: {}DT)",
                 ancienMontant, nouveauMontant, nouveauMontant - ancienMontant);
 
-        log.info("Ligne supprimée avec succès (Stock libéré: {})", reservationCommencee);
-
-        //  MISE À JOUR AUTOMATIQUE DE LA FACTURE
         mettreAJourFactureSiNecessaire(reservation, username);
 
-        //  AJOUT: Enregistrer mouvement avant suppression
         if (produit.getTypeProduit() == TypeProduit.EN_QUANTITE) {
-            enregistrerMouvementStock(
-                    produit,
-                    ligne.getQuantite(),
-                    TypeMouvement.ANNULATION_RESERVATION,
-                    reservation,
-                    "Suppression ligne de réservation " + reservation.getReferenceReservation() +
-                            " (" + ligne.getQuantite() + "x " + produit.getNomProduit() + ")",
-                    username
-            );
+            if (reservation.getStatutReservation() == StatutReservation.CONFIRME) {
+                enregistrerMouvementStock(
+                        produit,
+                        ligne.getQuantite(),
+                        TypeMouvement.ANNULATION_RESERVATION,
+                        reservation,
+                        "Suppression ligne de réservation " + reservation.getReferenceReservation() +
+                                " (" + ligne.getQuantite() + "x " + produit.getNomProduit() + ")",
+                        username,
+                        stockAvantSuppression,
+                        stockApresSuppression
+                );
+            }
         } else {
-            // Pour instances
             if (!instancesDeLaLigne.isEmpty()) {
                 for (InstanceProduit instance : instancesDeLaLigne) {
                     enregistrerMouvementInstance(
@@ -784,7 +711,7 @@ public class LigneReservationServiceImpl implements LigneReservationServiceInter
      */
     @Override
     public Double calculerMontantTotalReservation(Long idReservation) {
-        log.info("calcul du montant total pour la réservation ID: {}", idReservation);
+        log.info("Calcul du montant total pour la réservation ID: {}", idReservation);
 
         List<LigneReservation> lignes = ligneReservationRepo.findByReservation_IdReservation(idReservation);
 
@@ -797,7 +724,7 @@ public class LigneReservationServiceImpl implements LigneReservationServiceInter
     }
 
     /**
-     *  Obtenir les statistiques d'une réservation
+     * Obtenir les statistiques d'une réservation
      */
     @Override
     public Map<String, Object> getStatistiquesReservation(Long idReservation) {
@@ -816,13 +743,12 @@ public class LigneReservationServiceImpl implements LigneReservationServiceInter
 
     @Override
     public Set<InstanceProduitResponseDto> getInstancesLigneReservation(Long idLigneReservation) {
-        LigneReservation ligne = ligneReservationRepo.findById(idLigneReservation).
-                orElseThrow(() -> new CustomException("Ligne " + idLigneReservation + " n'existe pas "));
+        LigneReservation ligne = ligneReservationRepo.findById(idLigneReservation)
+                .orElseThrow(() -> new CustomException("Ligne " + idLigneReservation + " n'existe pas"));
 
-         Set<InstanceProduitResponseDto> instances = ligne.getInstancesReservees().stream()
+        return ligne.getInstancesReservees().stream()
                 .map(instanceProduitServiceImpl::toDto)
                 .collect(Collectors.toSet());
-        return instances ;
     }
 
     /**
@@ -855,8 +781,7 @@ public class LigneReservationServiceImpl implements LigneReservationServiceInter
                 log.info("Facture {} mise à jour avec succès", typeFacture);
             }
         } catch (Exception e) {
-            log.error(" Erreur mise à jour facture : {}", e.getMessage());
-            // Ne pas bloquer l'opération si la facture échoue
+            log.error("Erreur mise à jour facture : {}", e.getMessage());
         }
     }
 
@@ -865,23 +790,21 @@ public class LigneReservationServiceImpl implements LigneReservationServiceInter
     // ============================================
 
     /**
-     *  Vérifier la disponibilité d'un produit
+     * Vérifier la disponibilité d'un produit
      */
     private void verifierDisponibilite(Produit produit, Integer quantiteDemandee, LocalDate dateDebut, LocalDate dateFin) {
         log.info("Vérification de disponibilité pour {} unités de {}", quantiteDemandee, produit.getNomProduit());
 
         if (produit.getTypeProduit() == TypeProduit.AVEC_REFERENCE) {
-            // Pour les produits avec référence, vérifier le nombre d'instances disponibles
             int instancesDisponibles =
-                    instanceProduitRepo.countInstancesDisponiblesSurPeriode(produit.getIdProduit(),dateDebut,dateFin);
+                    instanceProduitRepo.countInstancesDisponiblesSurPeriode(produit.getIdProduit(), dateDebut, dateFin);
 
             if (instancesDisponibles < quantiteDemandee) {
                 throw new CustomException(String.format(
-                        " Instances insuffisantes pour %s. Demandé: %d de plus , Disponible: %d instances",
+                        "Instances insuffisantes pour %s. Demandé: %d de plus, Disponible: %d instances",
                         produit.getNomProduit(), quantiteDemandee, instancesDisponibles));
             }
         } else {
-            // Pour les produits quantitatifs, vérifier le stock via le service
             Integer quantiteDisponible = produitService.calculerQuantiteDisponibleSurPeriode(
                     produit.getIdProduit(),
                     dateDebut,
@@ -890,7 +813,7 @@ public class LigneReservationServiceImpl implements LigneReservationServiceInter
 
             if (quantiteDisponible < quantiteDemandee) {
                 throw new CustomException(String.format(
-                        " Stock insuffisant pour %s. Demandé: %d de plus , Disponible: %d",
+                        "Stock insuffisant pour %s. Demandé: %d de plus, Disponible: %d",
                         produit.getNomProduit(), quantiteDemandee, quantiteDisponible));
             }
         }
@@ -898,10 +821,8 @@ public class LigneReservationServiceImpl implements LigneReservationServiceInter
         log.info("Disponibilité confirmée");
     }
 
-
     /**
      * Vérifier si les instances actuellement réservées sont disponibles sur une nouvelle période
-     *
      */
     private boolean verifierDisponibiliteInstancesActuelles(
             LigneReservation ligne,
@@ -910,13 +831,12 @@ public class LigneReservationServiceImpl implements LigneReservationServiceInter
             Long reservationExclue) {
 
         if (ligne.getInstancesReservees() == null || ligne.getInstancesReservees().isEmpty()) {
-            return true;  // Pas d'instances à vérifier
+            return true;
         }
 
         log.debug("Vérification de {} instances sur la période {} -> {}",
                 ligne.getInstancesReservees().size(), nouvelleDateDebut, nouvelleDateFin);
 
-        // Vérifier chaque instance une par une
         for (InstanceProduit instance : ligne.getInstancesReservees()) {
             long conflits = ligneReservationRepo.countReservationsForInstanceInPeriodExcludingReservation(
                     instance.getIdInstance(),
@@ -926,22 +846,22 @@ public class LigneReservationServiceImpl implements LigneReservationServiceInter
             );
 
             if (conflits > 0) {
-                log.warn(" Instance {} a {} conflits sur la nouvelle période",
+                log.warn("Instance {} a {} conflits sur la nouvelle période",
                         instance.getNumeroSerie(), conflits);
-                return false;  // Au moins une instance n'est pas disponible
+                return false;
             }
         }
 
-        log.debug("toutes les instances sont disponibles");
-        return true;  // Toutes les instances sont disponibles
+        log.debug("Toutes les instances sont disponibles");
+        return true;
     }
 
     // ============================================
-    //  CONVERSION DTO
+    // CONVERSION DTO
     // ============================================
 
     /**
-     *  Convertir une entité en DTO
+     * Convertir une entité en DTO
      */
     private LigneReservationResponseDto toDto(LigneReservation ligne) {
         Produit produit = ligne.getProduit();
@@ -961,7 +881,6 @@ public class LigneReservationServiceImpl implements LigneReservationServiceInter
                 .observations(ligne.getObservations())
                 .build();
 
-        // Ajouter les instances si produit avec référence
         if (ligne.getInstancesReservees() != null && !ligne.getInstancesReservees().isEmpty()) {
             List<String> numerosSeries = ligne.getInstancesReservees().stream()
                     .map(InstanceProduit::getNumeroSerie)
@@ -969,7 +888,6 @@ public class LigneReservationServiceImpl implements LigneReservationServiceInter
             dto.setNumerosSeries(numerosSeries);
         }
 
-        // Ajouter les infos de livraison si présente
         if (ligne.getLivraison() != null) {
             dto.setIdLivraison(ligne.getLivraison().getIdLivraison());
             dto.setTitreLivraison(ligne.getLivraison().getTitreLivraison());
@@ -979,7 +897,7 @@ public class LigneReservationServiceImpl implements LigneReservationServiceInter
     }
 
     // ============================================
-    // MÉTHODES  - MOUVEMENTS STOCK
+    // MÉTHODES - MOUVEMENTS STOCK
     // ============================================
 
     /**
@@ -991,23 +909,9 @@ public class LigneReservationServiceImpl implements LigneReservationServiceInter
             TypeMouvement type,
             Reservation reservation,
             String motif,
-            String username) {
-
-        Integer quantiteAvant = null;
-        Integer quantiteApres = null;
-
-        if (produit.getTypeProduit() == TypeProduit.EN_QUANTITE) {
-            quantiteAvant = produit.getQuantiteDisponible();
-
-            if (type.isEntree()) {
-                quantiteApres = quantiteAvant + quantite;
-            } else if (type.isSortie()) {
-                quantiteApres = quantiteAvant - quantite;
-            } else {
-                quantiteApres = quantiteAvant;
-            }
-        }
-
+            String username,
+            Integer quantiteAvant,
+            Integer quantiteApres) {
         MouvementStock mouvement = new MouvementStock();
         mouvement.setProduit(produit);
         mouvement.setTypeMouvement(type);
@@ -1017,17 +921,14 @@ public class LigneReservationServiceImpl implements LigneReservationServiceInter
         mouvement.setMotif(motif);
         mouvement.setEffectuePar(username);
         mouvement.setDateMouvement(LocalDateTime.now());
-
         if (reservation != null) {
             mouvement.setReferenceReservation(reservation.getReferenceReservation());
             mouvement.setIdReservation(reservation.getIdReservation());
             mouvement.setDateDebut(reservation.getDateDebut());
             mouvement.setDateFin(reservation.getDateFin());
         }
-
         mouvementStockRepo.save(mouvement);
-
-        log.debug("Mouvement stock: {} - {}", type, motif);
+        log.debug("Mouvement stock: {} - {} ({} → {})", type, motif, quantiteAvant, quantiteApres);
     }
 
     /**
@@ -1057,7 +958,7 @@ public class LigneReservationServiceImpl implements LigneReservationServiceInter
 
         mouvementStockRepo.save(mouvement);
 
-        log.debug(" Mouvement instance: {} - {}",
+        log.debug("Mouvement instance: {} - {}",
                 instance.getNumeroSerie(), type);
     }
 
@@ -1111,6 +1012,81 @@ public class LigneReservationServiceImpl implements LigneReservationServiceInter
             reservation.setStatutPaiement(StatutPaiementRes.TOTALEMENT_PAYE);
         } else {
             reservation.setStatutPaiement(StatutPaiementRes.PARTIELLEMENT_PAYE);
+        }
+    }
+
+    /**
+     * Vérifie que l'utilisateur a le droit d'ajouter/modifier/supprimer une ligne
+     * selon son rôle (Client bloqué le jour J, Admin/Manager autorisé avant livraison)
+     * et selon l'état logistique de la réservation / de la ligne.
+     */
+    private void verifierDroitModificationLigne(
+            Reservation reservation,
+            LigneReservation ligneCible,
+            LocalDate dateDebutDemandee,
+            String username) {
+
+        if (reservation.getStatutReservation() == StatutReservation.ANNULE
+                || reservation.getStatutReservation() == StatutReservation.TERMINE) {
+            throw new CustomException("Impossible de modifier une réservation annulée ou terminée.");
+        }
+
+        Set<StatutLivraison> statutsResBloques = Set.of(
+                StatutLivraison.LIVREE,
+                StatutLivraison.RETOUR,
+                StatutLivraison.RETOUR_PARTIEL,
+                StatutLivraison.RETOURNEE,
+                StatutLivraison.ANNULEE
+        );
+        if (reservation.getStatutLivraisonRes() != null
+                && statutsResBloques.contains(reservation.getStatutLivraisonRes())) {
+            throw new CustomException("Impossible de modifier cette réservation : le matériel est déjà livré ou en cours de retour.");
+        }
+
+        if (ligneCible != null && ligneCible.getStatutLivraisonLigne() != null) {
+            Set<StatutLivraison> statutsLigneBloques = Set.of(
+                    StatutLivraison.EN_COURS,
+                    StatutLivraison.LIVREE,
+                    StatutLivraison.RETOUR,
+                    StatutLivraison.RETOUR_PARTIEL,
+                    StatutLivraison.RETOURNEE
+            );
+            if (statutsLigneBloques.contains(ligneCible.getStatutLivraisonLigne())) {
+                throw new CustomException(
+                        "Impossible de modifier ou supprimer ce produit : sa livraison est déjà en cours ou effectuée."
+                );
+            }
+        }
+
+        if (username != null) {
+            Utilisateur currentUser = utilisateurRepo.findByPseudo(username)
+                    .orElseThrow(() -> new CustomException("Utilisateur non trouvé"));
+
+            boolean isAdminOuManager = utilisateurRoleRepo
+                    .findByUtilisateurIdUtilisateur(currentUser.getIdUtilisateur())
+                    .stream()
+                    .anyMatch(ur -> {
+                        String role = ur.getRole().getNom();
+                        return "ADMIN".equals(role) || "MANAGER".equals(role);
+                    });
+
+            if (!isAdminOuManager) {
+                if (!username.equals(reservation.getUtilisateur().getPseudo())) {
+                    throw new CustomException("Vous ne pouvez modifier que vos propres réservations.");
+                }
+
+                LocalDate aujourdhui = LocalDate.now();
+                boolean reservationDejaCommencee = reservation.getDateDebut() != null
+                        && !reservation.getDateDebut().isAfter(aujourdhui);
+                boolean dateDemandeeJourJ = dateDebutDemandee != null
+                        && !dateDebutDemandee.isAfter(aujourdhui);
+
+                if (reservationDejaCommencee || dateDemandeeJourJ) {
+                    throw new CustomException(
+                            "Les modifications le jour même de l'événement ne sont plus possibles en ligne. Veuillez contacter l'agence."
+                    );
+                }
+            }
         }
     }
 }

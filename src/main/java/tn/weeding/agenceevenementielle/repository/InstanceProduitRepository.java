@@ -55,6 +55,11 @@ public interface InstanceProduitRepository extends JpaRepository<InstanceProduit
             "                     tn.weeding.agenceevenementielle.entities.enums.StatutInstance.EN_MAINTENANCE, " +
             "                     tn.weeding.agenceevenementielle.entities.enums.StatutInstance.PERDU, " +
             "                     tn.weeding.agenceevenementielle.entities.enums.StatutInstance.EN_PANNE) " +
+            "AND NOT (:dateDebut <= CURRENT_DATE AND i.statut IN (" +
+            "                     tn.weeding.agenceevenementielle.entities.enums.StatutInstance.EN_ATTENTE, " +
+            "                     tn.weeding.agenceevenementielle.entities.enums.StatutInstance.EN_LIVRAISON, " +
+            "                     tn.weeding.agenceevenementielle.entities.enums.StatutInstance.EN_UTILISATION, " +
+            "                     tn.weeding.agenceevenementielle.entities.enums.StatutInstance.EN_RETOUR)) " +
             "AND NOT EXISTS (" +
             "    SELECT lr FROM LigneReservation lr " +
             "    WHERE i MEMBER OF lr.instancesReservees " +
@@ -79,6 +84,11 @@ public interface InstanceProduitRepository extends JpaRepository<InstanceProduit
             "                     tn.weeding.agenceevenementielle.entities.enums.StatutInstance.EN_MAINTENANCE, " +
             "                     tn.weeding.agenceevenementielle.entities.enums.StatutInstance.PERDU, " +
             "                     tn.weeding.agenceevenementielle.entities.enums.StatutInstance.EN_PANNE) " +
+            "AND NOT (:dateDebut <= CURRENT_DATE AND i.statut IN (" +
+            "                     tn.weeding.agenceevenementielle.entities.enums.StatutInstance.EN_ATTENTE, " +
+            "                     tn.weeding.agenceevenementielle.entities.enums.StatutInstance.EN_LIVRAISON, " +
+            "                     tn.weeding.agenceevenementielle.entities.enums.StatutInstance.EN_UTILISATION, " +
+            "                     tn.weeding.agenceevenementielle.entities.enums.StatutInstance.EN_RETOUR)) " +
             "AND NOT EXISTS (" +
             "    SELECT lr FROM LigneReservation lr " +
             "    WHERE i MEMBER OF lr.instancesReservees " +

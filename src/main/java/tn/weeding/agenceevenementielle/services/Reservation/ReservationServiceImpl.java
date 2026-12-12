@@ -319,7 +319,7 @@ public class ReservationServiceImpl implements ReservationServiceInterface {
             Produit produit,
             VerificationDisponibiliteDto verificationDto,
             DisponibiliteResponseDto response) {
-        // Calculer la quantité déjà réservée sur cette période
+
         Integer quantiteReservee = ligneReservationRepo.calculateQuantiteReserveeSurPeriode(
                 produit.getIdProduit(),
                 verificationDto.getDateDebut(),
@@ -330,7 +330,13 @@ public class ReservationServiceImpl implements ReservationServiceInterface {
             quantiteReservee = 0;
         }
 
-        int quantiteDisponible = produit.getQuantiteDisponible() - quantiteReservee;
+        int totalParc = produit.getQuantiteInitial() != null
+                ? produit.getQuantiteInitial()
+                : produit.getQuantiteDisponible();
+        int dispoTheorique = Math.max(0, totalParc - quantiteReservee);
+        int quantiteDisponible = !verificationDto.getDateDebut().isAfter(LocalDate.now())
+                ? Math.min(dispoTheorique, produit.getQuantiteDisponible())
+                : dispoTheorique;
 
         response.setQuantiteDisponible(quantiteDisponible);
         response.setDisponible(quantiteDisponible >= verificationDto.getQuantite());
@@ -344,7 +350,7 @@ public class ReservationServiceImpl implements ReservationServiceInterface {
             );
         }
 
-        log.debug(" Quantité - Demandée: {}, Réservée: {}, Disponible: {}",
+        log.debug("Quantité - Demandée: {}, Réservée: {}, Disponible: {}",
                 verificationDto.getQuantite(), quantiteReservee, quantiteDisponible);
 
         return response;
@@ -1578,78 +1584,27 @@ public class ReservationServiceImpl implements ReservationServiceInterface {
             TypeMouvement typeMouvement,
             Reservation reservation,
             String motif,
-            String username) {
-
-        log.info(" Enregistrement mouvement stock: {} {} pour produit '{}'",
-                quantite, typeMouvement, produit.getNomProduit());
-
-        // 1- CALCULER LA QUANTITÉ AVANT/APRÈS LE MOUVEMENT
-
-        Integer quantiteAvant = null;
-        Integer quantiteApres = null;
-
-        if (produit.getTypeProduit() == TypeProduit.EN_QUANTITE) {
-            quantiteAvant = produit.getQuantiteDisponible();
-
-            // Calculer la nouvelle quantité selon le type de mouvement
-            switch (typeMouvement) {
-                case RESERVATION:
-                case LIVRAISON:
-                    // Sortie : diminuer le stock
-                    quantiteApres = quantiteAvant - quantite;
-                    break;
-
-                case ANNULATION_RESERVATION:
-                case RETOUR:
-                    // Entrée : augmenter le stock
-                    quantiteApres = quantiteAvant + quantite;
-                    break;
-
-                case AJOUT_STOCK:
-                    // Entrée directe
-                    quantiteApres = quantiteAvant + quantite;
-                    break;
-
-                case RETRAIT_STOCK:
-                case PRODUIT_ENDOMMAGE:
-                    // Sortie directe
-                    quantiteApres = quantiteAvant - quantite;
-                    break;
-
-                default:
-                    quantiteApres = quantiteAvant;
-            }
-        }
-
-        // 2- CRÉER LE MOUVEMENT DE STOCK
-
-        MouvementStock mouvement = new MouvementStock(produit,typeMouvement,Math.abs(quantite),quantiteAvant,quantiteApres,
-                motif != null ? motif : typeMouvement.toString(),username);
-
-        // 3- ASSOCIER LA RÉSERVATION SI FOURNIE
+            String username,
+            Integer quantiteAvant,
+            Integer quantiteApres) {
+        MouvementStock mouvement = new MouvementStock(
+                produit,
+                typeMouvement,
+                Math.abs(quantite),
+                quantiteAvant,
+                quantiteApres,
+                motif != null ? motif : typeMouvement.toString(),
+                username
+        );
         if (reservation != null) {
             mouvement.setReferenceReservation(reservation.getReferenceReservation());
             mouvement.setIdReservation(reservation.getIdReservation());
+            mouvement.setDateDebut(reservation.getDateDebut());
+            mouvement.setDateFin(reservation.getDateFin());
         }
-
-        // 4- SAUVEGARDER LE MOUVEMENT
         mouvementStockRepo.save(mouvement);
-
-        // 5- LOG DÉTAILLÉ
-        log.info("Mouvement stock enregistré:");
-        log.info("   - Produit: {} (ID: {})", produit.getNomProduit(), produit.getIdProduit());
-        log.info("   - Type: {}", typeMouvement);
-        log.info("   - Quantité: {}", quantite);
-        if (quantiteAvant != null && quantiteApres != null) {
-            log.info("   - Stock: {} → {}", quantiteAvant, quantiteApres);
-        }
-        if (reservation != null) {
-            log.info("   - Réservation: {}", reservation.getReferenceReservation());
-        }
-        log.info("   - Par: {}", username);
-        log.info("   - Motif: {}", motif);
+        log.info("Mouvement stock enregistré: {} ({} → {})", typeMouvement, quantiteAvant, quantiteApres);
     }
-
     /**
      * Enregistrer un mouvement pour un produit AVEC_REFERENCE
      */
@@ -1783,100 +1738,104 @@ public class ReservationServiceImpl implements ReservationServiceInterface {
     /**
      * Méthode utilitaire pour reserver le stock une fois le client valide le devis
      */
-    public Reservation reserverStockPourReservation(Reservation reservation){
-        // Client accepte → Affecter les instances
-        for (LigneReservation ligne : reservation.getLigneReservations()) {
-            if (ligne.isProduitAvecReference()) {
+    public Reservation reserverStockPourReservation(Reservation reservation) {
+        String auteur = reservation.getUtilisateur() != null
+                ? reservation.getUtilisateur().getPseudo()
+                : "CLIENT";
 
-                // Vérifier la disponibilité sur la période
+        for (LigneReservation ligne : reservation.getLigneReservations()) {
+            Produit produit = ligne.getProduit();
+
+            if (ligne.isProduitAvecReference()) {
                 List<InstanceProduit> instancesDisponibles = instanceProduitRepo.findInstancesDisponiblesSurPeriode(
-                        ligne.getProduit().getIdProduit(),
+                        produit.getIdProduit(),
                         ligne.getDateDebut(),
                         ligne.getDateFin()
                 );
-
                 if (instancesDisponibles.size() < ligne.getQuantite()) {
                     throw new ProduitException(
-                            "Stock insuffisant pour " + ligne.getProduit().getNomProduit() +
+                            "Instances insuffisantes pour " + produit.getNomProduit() +
                                     " du " + ligne.getDateDebut() + " au " + ligne.getDateFin()
                     );
                 }
+                Set<InstanceProduit> instancesAffectees = new LinkedHashSet<>(
+                        instancesDisponibles.subList(0, ligne.getQuantite())
+                );
+                ligne.setInstancesReservees(instancesAffectees);
+                ligneReservationRepo.save(ligne);
 
-                // Affecter les instances à la ligne (ManyToMany)
-                Set<InstanceProduit> instancesAAffecter = instancesDisponibles.stream()
-                        .limit(ligne.getQuantite())
-                        .collect(Collectors.toSet());
-
-                ligne.setInstancesReservees(instancesAAffecter);
-                // Sauvegarder et flusher immédiatement la ligne pour que la requête
-                // de la ligne suivante voie ces instances comme déjà réservées !
-                ligneReservationRepo.saveAndFlush(ligne);
-
-                for(InstanceProduit instanceProduit : instancesAAffecter){
-                    enregistrerMouvementStockInstance(instanceProduit,TypeMouvement.RESERVATION,
-                            reservation,"Reservation Instance",reservation.getUtilisateur().getPseudo());
+                for (InstanceProduit instance : instancesAffectees) {
+                    enregistrerMouvementStockInstance(
+                            instance,
+                            TypeMouvement.RESERVATION,
+                            reservation,
+                            "Réservation confirmée " + reservation.getReferenceReservation() +
+                                    " (" + produit.getNomProduit() + ")",
+                            auteur
+                    );
                 }
 
-
                 log.info("{} instances affectées à la ligne {} pour la période {}-{}",
-                        ligne.getQuantite(),
-                        ligne.getIdLigneReservation(),
-                        ligne.getDateDebut(),
-                        ligne.getDateFin());
-            }else{
+                        ligne.getQuantite(), ligne.getIdLigneReservation(), ligne.getDateDebut(), ligne.getDateFin());
+            } else {
                 Integer quantiteReservee = ligneReservationRepo.calculateQuantiteReserveeSurPeriode(
-                        ligne.getProduit().getIdProduit(),
+                        produit.getIdProduit(),
                         ligne.getDateDebut(),
                         ligne.getDateFin()
                 );
-
                 if (quantiteReservee == null) {
                     quantiteReservee = 0;
                 }
+                int totalParc = produit.getQuantiteInitial() != null
+                        ? produit.getQuantiteInitial()
+                        : produit.getQuantiteDisponible();
+                int dispoTheorique = Math.max(0, totalParc - quantiteReservee);
+                int quantiteDisponible = !ligne.getDateDebut().isAfter(LocalDate.now())
+                        ? Math.min(dispoTheorique, produit.getQuantiteDisponible())
+                        : dispoTheorique;
 
-                // Calculer la quantité réellement disponible
-                int quantiteDisponible = ligne.getProduit().getQuantiteDisponible() - quantiteReservee;
-
-                if(quantiteDisponible < ligne.getQuantite()){
+                if (quantiteDisponible < ligne.getQuantite()) {
                     throw new ProduitException(
-                            "Stock insuffisant pour " + ligne.getProduit().getNomProduit() +
-                                    " du " + ligne.getDateDebut() + " au " + ligne.getDateFin()
+                            "Stock insuffisant pour " + produit.getNomProduit() +
+                                    " du " + ligne.getDateDebut() + " au " + ligne.getDateFin() +
+                                    " (Disponible: " + quantiteDisponible + ", Demandé: " + ligne.getQuantite() + ")"
                     );
                 }
-                ligneReservationRepo.save(ligne);
-                //enregistrer mouvemenet
-                enregistrerMouvementStock(ligne.getProduit(), ligne.getQuantite(), TypeMouvement.RESERVATION,
-                        reservation,"Reservation",reservation.getUtilisateur().getPseudo());
+
+                int stockPhysiqueActuel = produit.getQuantiteDisponible() != null
+                        ? produit.getQuantiteDisponible() : 0;
+
+                enregistrerMouvementStock(
+                        produit,
+                        ligne.getQuantite(),
+                        TypeMouvement.RESERVATION,
+                        reservation,
+                        "Réservation confirmée " + reservation.getReferenceReservation() +
+                                " (" + ligne.getQuantite() + "x " + produit.getNomProduit() + ")",
+                        auteur,
+                        stockPhysiqueActuel,
+                        stockPhysiqueActuel
+                );
             }
         }
-        // Confirmer la réservation
+
         reservation.setStatutReservation(StatutReservation.CONFIRME);
-        reservation.setStatutPaiement(StatutPaiementRes.EN_ATTENTE_PAIEMENT);
-
-        reservation.setStockReserve(Boolean.TRUE);
-
-        log.info("Réservation confirmée avec succès: {}", reservation.getReferenceReservation());
-
-        reservationRepo.save(reservation);
-        return reservation ;
+        reservation.setStockReserve(true);
+        return reservationRepo.save(reservation);
     }
 
 
     @Transactional
     public Reservation libererStockReservation(Reservation reservation) {
-        log.info("Libération du stock pour {}",
-                reservation.getReferenceReservation());
-
-        if (!Boolean.TRUE.equals(reservation.getStockReserve())) {
-            log.warn("Stock pas réservé - Aucune action");
-            throw new CustomException("Stock pas réservé");
+        if (!reservation.isStockReserve()) {
+            log.warn("Tentative de libération pour {} mais stock pas réservé",
+                    reservation.getReferenceReservation());
+            return reservation;
         }
         for (LigneReservation ligne : reservation.getLigneReservations()) {
             Produit produit = ligne.getProduit();
-
             if (ligne.isProduitAvecReference()) {
-                // Simplement vider la collection
-                for (InstanceProduit instanceProduit : ligne.getInstancesReservees()){
+                for (InstanceProduit instanceProduit : ligne.getInstancesReservees()) {
                     enregistrerMouvementStockInstance(
                             instanceProduit,
                             TypeMouvement.ANNULATION_RESERVATION,
@@ -1887,31 +1846,28 @@ public class ReservationServiceImpl implements ReservationServiceInterface {
                 }
                 ligne.getInstancesReservees().clear();
                 ligneReservationRepo.save(ligne);
-
                 log.info("Instances de la ligne {} libérées automatiquement",
                         ligne.getIdLigneReservation());
-
-
-            }else {
-                // Enregistrer mouvement pour produit en quantité
+            } else {
+                int stockActuel = produit.getQuantiteDisponible() != null
+                        ? produit.getQuantiteDisponible() : 0;
                 enregistrerMouvementStock(
                         produit,
                         ligne.getQuantite(),
                         TypeMouvement.ANNULATION_RESERVATION,
                         reservation,
                         "Libération suite annulation",
-                        reservation.getUtilisateur().getPseudo()
+                        reservation.getUtilisateur().getPseudo(),
+                        stockActuel,
+                        stockActuel
                 );
             }
-
-
         }
         reservation.setStockReserve(Boolean.FALSE);
         reservationRepo.save(reservation);
         log.info("Stock libéré pour {}", reservation.getReferenceReservation());
         return reservation;
     }
-
     // ============ MÉTHODE UTILITAIRE POUR OBTENIR LES CONTRAINTES ============
 
     /**
