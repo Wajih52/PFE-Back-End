@@ -39,4 +39,12 @@ public class LigneReservationResponseDto {
     // Infos de livraison si assignée
     private Long idLivraison;
     private String titreLivraison;
+
+    private Long idReservation;
+    private String referenceReservation;
+    private String statutReservation;
+    private String nomClient;
+    private String prenomClient;
+    private String emailClient;
+    private String telephoneClient;
 }

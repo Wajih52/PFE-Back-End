@@ -879,6 +879,20 @@ public class LigneReservationServiceImpl implements LigneReservationServiceInter
                 .dateFin(ligne.getDateFin())
                 .statutLivraisonLigne(ligne.getStatutLivraisonLigne())
                 .observations(ligne.getObservations())
+                .idReservation(ligne.getReservation() != null ? ligne.getReservation().getIdReservation() : null)
+                .referenceReservation(ligne.getReservation() != null ? ligne.getReservation().getReferenceReservation() : null)
+                .statutReservation(ligne.getReservation() != null && ligne.getReservation().getStatutReservation() != null
+                        ? ligne.getReservation().getStatutReservation().name()
+                        : null)
+                .nomClient(ligne.getReservation() != null && ligne.getReservation().getUtilisateur() != null
+                        ? ligne.getReservation().getUtilisateur().getNom()
+                        : null)
+                .prenomClient(ligne.getReservation() != null && ligne.getReservation().getUtilisateur() != null
+                        ? ligne.getReservation().getUtilisateur().getPrenom()
+                        : null)
+                .emailClient(ligne.getReservation() != null && ligne.getReservation().getUtilisateur() != null
+                        ? ligne.getReservation().getUtilisateur().getEmail()
+                        : null)
                 .build();
 
         if (ligne.getInstancesReservees() != null && !ligne.getInstancesReservees().isEmpty()) {
