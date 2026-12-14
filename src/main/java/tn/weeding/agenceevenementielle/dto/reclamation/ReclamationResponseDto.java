@@ -26,6 +26,7 @@ public class ReclamationResponseDto {
     private StatutReclamation statutReclamation;
     private TypeReclamation typeReclamation;
     private PrioriteReclamation prioriteReclamation;
+    private String pieceJointe;
 
     // Réponse
     private String reponse;

@@ -25,4 +25,6 @@ public class PaiementRequestDto {
 
     @Size(max = 255)
     private String referenceExterne;
+
+    private String pieceJointe;
 }

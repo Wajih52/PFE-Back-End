@@ -47,6 +47,9 @@ public class Paiement implements Serializable {
     private String validePar;
     private LocalDateTime dateValidation;
 
+    @Column(length = 500)
+    private String pieceJointe;
+
 
     @ManyToOne
     @JoinColumn(nullable = false)

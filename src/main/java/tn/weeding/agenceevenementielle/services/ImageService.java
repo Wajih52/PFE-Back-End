@@ -41,7 +41,12 @@ public class ImageService {
      * @param username    Utilisé pour nommer le fichier
      * @return Chemin relatif : "/uploads/profiles/username_timestamp.jpg"
      */
+
     public String saveBase64Image(String base64Image, String username) {
+        return saveBase64Image(base64Image, "profiles", username);
+    }
+
+    public String saveBase64Image(String base64Image, String subFolder, String prefix) {
         // Si pas d'image, retourner null
         if (base64Image == null || !base64Image.startsWith("data:image")) {
             return null;
@@ -50,10 +55,12 @@ public class ImageService {
         try {
             // 1- Séparer "data:image/png;base64" et "iVBORw0KG..."
             String[] parts = base64Image.split(",");
-            String imageData = parts[1]; // Les données après la virgule
+            if (parts.length < 2) {
+                throw new CustomException("Format d'image invalide");
+            }
 
             // 2- Décoder Base64 → bytes[]
-            byte[] bytes = Base64.getDecoder().decode(imageData);
+            byte[] bytes = Base64.getDecoder().decode(parts[1]);
 
             // 3- Vérifier la taille
             if (bytes.length > MAX_SIZE) {
@@ -64,11 +71,11 @@ public class ImageService {
             String extension = parts[0].contains("png") ? "png" : "jpg";
 
             // 5- Créer un nom de fichier unique
-            String filename = username + "_" + System.currentTimeMillis() + "." + extension;
+            String filename = prefix + "_" + System.currentTimeMillis() + "." + extension;
             // Exemple : wajih_1729512345678.jpg
 
             // 6- Créer le dossier si n'existe pas
-            Path uploadPath = Paths.get(UPLOAD_DIR);
+            Path uploadPath = Paths.get("uploads", subFolder);
             if (!Files.exists(uploadPath)) {
                 Files.createDirectories(uploadPath);
             }
@@ -77,13 +84,15 @@ public class ImageService {
             Path filePath = uploadPath.resolve(filename);
             Files.write(filePath, bytes);
 
-            log.info(" Image sauvegardée : {}", filename);
+            log.info("Image sauvegardée : /uploads/{}/{}", subFolder, filename);
 
             // 8- Retourner le chemin relatif
-            return "/uploads/profiles/" + filename;
+            return "/uploads/" + subFolder + "/" + filename;
 
+        } catch (CustomException e) {
+            throw e;
         } catch (Exception e) {
-            log.error(" Erreur sauvegarde image", e);
+            log.error("Erreur sauvegarde image", e);
             throw new CustomException("Erreur lors de la sauvegarde de l'image");
         }
     }

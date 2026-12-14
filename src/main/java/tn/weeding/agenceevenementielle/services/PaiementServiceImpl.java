@@ -31,13 +31,14 @@ public class PaiementServiceImpl implements PaiementServiceInterface{
     private final ReservationRepository reservationRepository;
     private final CodeGeneratorService codeGeneratorService;
     private final FactureRepository factureRepository ;
-    private final NotificationRepository notificationRepository;
     private final NotificationServiceInterface notificationService;
     private final EmailService emailService;
     private final UtilisateurRepository utilisateurRepository;
 
     private final RealtimeSyncService realtimeSyncService;
     private final FactureServiceImpl factureServiceImpl;
+
+    private final ImageService imageService;
 
 
     @Override
@@ -51,11 +52,16 @@ public class PaiementServiceImpl implements PaiementServiceInterface{
                 reservation.getStatutReservation() != StatutReservation.TERMINE) {
             throw new CustomException("Impossible d'ajouter un paiement à une réservation non confirmée ou annulée");
         }
-        if ((dto.getModePaiement() == ModePaiement.D17
+        boolean modeAvecPreuve = (dto.getModePaiement() == ModePaiement.D17
                 || dto.getModePaiement() == ModePaiement.FLOUCI
-                || dto.getModePaiement() == ModePaiement.VIREMENT)
-                && (dto.getReferenceExterne() == null || dto.getReferenceExterne().trim().isEmpty())) {
+                || dto.getModePaiement() == ModePaiement.VIREMENT);
+
+        if (modeAvecPreuve && (dto.getReferenceExterne() == null || dto.getReferenceExterne().trim().isEmpty())) {
             throw new CustomException("La référence de transaction est obligatoire pour ce mode de paiement");
+        }
+
+        if (modeAvecPreuve && (dto.getPieceJointe() == null || dto.getPieceJointe().trim().isEmpty())) {
+            throw new CustomException("La capture d'écran de preuve de paiement est obligatoire pour ce mode de paiement");
         }
 
         Double montantDejaPayeValide = calculerMontantPaye(dto.getIdReservation());
@@ -69,6 +75,16 @@ public class PaiementServiceImpl implements PaiementServiceInterface{
 
         String codePaiement = codeGeneratorService.generatePaiementCode();
 
+        //sauvegarder image s'il existe
+        String cheminCapture = null;
+        if (dto.getPieceJointe() != null && !dto.getPieceJointe().isBlank()) {
+            cheminCapture = imageService.saveBase64Image(
+                    dto.getPieceJointe(),
+                    "paiements",
+                    "pay_" + codePaiement
+            );
+        }
+
         Paiement paiement = Paiement.builder()
                 .codePaiement(codePaiement)
                 .datePaiement(LocalDateTime.now())
@@ -78,6 +94,7 @@ public class PaiementServiceImpl implements PaiementServiceInterface{
                 .descriptionPaiement(dto.getDescriptionPaiement())
                 .referenceExterne(dto.getReferenceExterne())
                 .reservation(reservation)
+                .pieceJointe(cheminCapture)
                 .build();
 
         Paiement savedPaiement = paiementRepository.save(paiement);
@@ -610,6 +627,7 @@ public class PaiementServiceImpl implements PaiementServiceInterface{
                 .montantDejaPayeAvant(montantDejaPayeAvant)
                 .montantRestantApres(montantRestantApres)
                 .paiementComplet(paiementComplet)
+                .pieceJointe(paiement.getPieceJointe())
                 .build();
     }
 }

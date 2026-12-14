@@ -19,6 +19,7 @@ import tn.weeding.agenceevenementielle.repository.UtilisateurRepository;
 
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Optional;
 import java.util.stream.Collectors;
 
 /**
@@ -37,6 +38,7 @@ public class ReclamationServiceImpl implements ReclamationServiceInterface {
     private final NotificationServiceInterface notificationService;
 
     private final RealtimeSyncService realtimeSyncService;
+    private final ImageService imageService;
 
 
     @Override
@@ -72,6 +74,15 @@ public class ReclamationServiceImpl implements ReclamationServiceInterface {
                     .orElseThrow(() -> new CustomException("Réservation introuvable: " + dto.getIdReservation()));
             reclamation.setReservation(reservation);
             log.info(" Réclamation liée à la réservation: {}", reservation.getReferenceReservation());
+        }
+
+        if (dto.getPieceJointe() != null && !dto.getPieceJointe().isBlank()) {
+            String cheminPhoto = imageService.saveBase64Image(
+                    dto.getPieceJointe(),
+                    "reclamations",
+                    "rec_" + reclamation.getCodeReclamation()
+            );
+            reclamation.setPieceJointe(cheminPhoto);
         }
 
         Reclamation saved = reclamationRepository.save(reclamation);
@@ -329,8 +340,11 @@ public class ReclamationServiceImpl implements ReclamationServiceInterface {
     public void deleteReclamation(Long id) {
         log.warn("Suppression de la réclamation ID: {}", id);
 
-        if (!reclamationRepository.existsById(id)) {
-            throw new CustomException("Réclamation introuvable avec l'ID: " + id);
+        Reclamation reclamation = reclamationRepository.findById(id)
+                .orElseThrow(() -> new CustomException("Réclamation introuvable avec l'ID: " + id));
+
+        if (reclamation.getPieceJointe() != null) {
+            imageService.deleteImage(reclamation.getPieceJointe());
         }
 
         reclamationRepository.deleteById(id);
@@ -398,6 +412,7 @@ public class ReclamationServiceImpl implements ReclamationServiceInterface {
                 .reponse(reclamation.getReponse())
                 .dateReponse(reclamation.getDateReponse())
                 .traitePar(reclamation.getTraitePar())
+                .pieceJointe(reclamation.getPieceJointe())
                 .build();
 
         // Ajouter les infos utilisateur si présent

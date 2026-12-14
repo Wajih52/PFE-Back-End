@@ -59,6 +59,9 @@ public class Reclamation implements Serializable {
     // Traité par (code de l'utilisateur admin/manager)
     private String traitePar;
 
+    @Column(length = 500)
+    private String pieceJointe;
+
     //Reclamation 0..* ------------------ 1 Utilisateur
     @ManyToOne  // pour dire relation facultative
     @JoinColumn(name = "idUtilisateur", nullable = true)

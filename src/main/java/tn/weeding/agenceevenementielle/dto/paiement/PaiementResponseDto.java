@@ -30,4 +30,6 @@ public class PaiementResponseDto {
     private Double montantDejaPayeAvant;
     private Double montantRestantApres;
     private Boolean paiementComplet;
+
+    private String pieceJointe;
 }

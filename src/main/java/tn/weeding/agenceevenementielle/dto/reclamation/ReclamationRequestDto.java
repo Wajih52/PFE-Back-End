@@ -31,6 +31,8 @@ public class ReclamationRequestDto {
     @NotNull(message = "Le type de réclamation est obligatoire")
     private TypeReclamation typeReclamation;
 
+    private String pieceJointe;
+
     // Optionnel - ID de la réservation concernée
     private Long idReservation;
 }
